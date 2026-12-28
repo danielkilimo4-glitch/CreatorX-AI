@@ -1,0 +1,62 @@
+import { useEffect, useState } from 'react'
+import { deleteEverything, usedBytes } from '../lib/db'
+import { clearSettings, loadSettings, saveSettings, type Settings } from '../lib/settings'
+import { currentPlan, formatBytes } from '../lib/plans'
+import { Heading, Confirm, ErrorNote, message } from '../ui'
+
+export default function SettingsPage({ settings, onChange }: { settings: Settings; onChange: (s: Settings) => void }) {
+  const [form, setForm] = useState(settings)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [used, setUsed] = useState(0)
+  const [persisted, setPersisted] = useState<boolean>()
+  const [confirm, setConfirm] = useState(false)
+  useEffect(() => {
+    usedBytes().then(setUsed).catch(e => setError(message(e)))
+    navigator.storage?.persisted?.().then(setPersisted).catch(() => {})
+  }, [])
+  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => { setForm({ ...form, [k]: v }); setStatus('') }
+
+  return (
+    <>
+      <Heading title="Settings" />
+      <form className="card space-y-3" onSubmit={e => {
+        e.preventDefault()
+        if (saveSettings(form)) { onChange(form); setStatus('Settings saved.'); setError('') }
+        else setError('This browser is blocking storage, so settings can’t be saved.')
+      }}>
+        <label className="block text-sm">Your name<input className="field mt-1" maxLength={60} value={form.displayName} onChange={e => set('displayName', e.target.value)} /></label>
+        <label className="block text-sm">Business or brand<input className="field mt-1" maxLength={80} value={form.business} onChange={e => set('business', e.target.value)} /></label>
+        <label className="block text-sm">Preferred content language<select className="field mt-1" value={form.language} onChange={e => set('language', e.target.value as Settings['language'])}><option>English</option><option>Kiswahili</option></select></label>
+        <p className="text-xs text-slate-500">Used by the Writing Studio when it arrives. The app itself is in English.</p>
+        <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 accent-violet-500" checked={form.calm} onChange={e => set('calm', e.target.checked)} />Reduce animations</label>
+        <button className="btn btn-primary">Save settings</button>
+        {status && <p role="status" className="text-sm text-emerald-300">{status}</p>}
+      </form>
+      <ErrorNote text={error} />
+
+      <section className="card mt-4 text-sm">
+        <h2 className="mb-2 text-base font-semibold">Plan and usage</h2>
+        <p>{currentPlan.name} plan: {formatBytes(used)} of {currentPlan.storageMB} MB, {currentPlan.maxFileMB} MB per file, {currentPlan.maxProjects} projects.</p>
+        <p className="mt-1 text-slate-400">Paid plans and payments are not available.</p>
+        {persisted !== undefined && <p className="mt-3">{persisted ? 'Storage is protected from automatic cleanup.' : 'Your browser may clear app data if the phone runs low on space.'}</p>}
+        {persisted === false && <button className="btn mt-2" onClick={async () => {
+          const ok = await navigator.storage.persist().catch(() => false)
+          setPersisted(ok); if (!ok) setError('The browser declined. Installing the app to your home screen may help. Keep ZIP exports of important projects.')
+        }}>Protect my data</button>}
+      </section>
+
+      <section className="card mt-4 text-sm">
+        <h2 className="mb-2 text-base font-semibold">Privacy</h2>
+        <p className="text-slate-300">This version has no account and no server. Projects, files and settings stay in this browser. Nothing is sent to an AI provider or anyone else. Anyone who can use this browser can see them. Clearing browser data deletes them.</p>
+        <button className="btn btn-danger mt-3" onClick={() => setConfirm(true)}>Delete all my data</button>
+      </section>
+      {confirm && <Confirm title="Delete all data?" message="Every project, file, draft and setting on this device will be permanently removed." action="Delete everything" onClose={() => setConfirm(false)}
+        onConfirm={async () => {
+          setConfirm(false)
+          try { await deleteEverything(); clearSettings(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
+          catch (e) { setError(message(e)) }
+        }} />}
+    </>
+  )
+}

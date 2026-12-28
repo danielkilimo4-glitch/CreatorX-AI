@@ -1,0 +1,102 @@
+import { useEffect, useState } from 'react'
+import { Menu } from 'lucide-react'
+import { MODULES, type Module } from './lib/modules'
+import { loadSettings } from './lib/settings'
+import { Heading, Modal } from './ui'
+import Dashboard from './pages/Dashboard'
+import Projects from './pages/Projects'
+import ProjectPage from './pages/Project'
+import VideoStudio, { VideoHome } from './pages/Video'
+import Home from './pages/Home'
+import ImageStudio from './pages/ImageStudio'
+import AudioStudio from './pages/AudioStudio'
+import WritingStudio from './pages/WritingStudio'
+import Documents from './pages/Documents'
+import Social from './pages/Social'
+import Marketing from './pages/Marketing'
+import SettingsPage from './pages/Settings'
+
+const route = () => location.hash.slice(1) || '/'
+type InstallEvent = globalThis.Event & { prompt: () => Promise<void> }
+
+function NavLink({ m, path, onClick }: { m: Module; path: string; onClick?: () => void }) {
+  const active = path.startsWith(m.path)
+  return (
+    <a href={'#' + m.path} onClick={onClick} aria-current={active ? 'page' : undefined}
+      className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm ${active ? 'bg-linear-to-r from-violet-600/30 to-blue-600/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}>
+      <m.icon size={19} /><span className="flex-1">{m.label}</span>
+      {m.phase && <span className="text-[10px] text-slate-500">Soon</span>}
+    </a>
+  )
+}
+
+function Planned({ m }: { m: Module }) {
+  return (
+    <>
+      <Heading title={m.label} sub={m.summary} />
+      <div className="card">
+        <p className="mb-3 inline-block rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs text-amber-200">Not built yet · Phase {m.phase}</p>
+        <ul className="list-disc space-y-1 pl-5 text-slate-300">{m.planned!.map(x => <li key={x}>{x}</li>)}</ul>
+        {m.needs && <p className="mt-4 text-sm text-slate-400">Requires: {m.needs}</p>}
+      </div>
+    </>
+  )
+}
+
+export default function App() {
+  const [path, setPath] = useState(route)
+  const [settings, setSettings] = useState(loadSettings)
+  const [more, setMore] = useState(false)
+  const [install, setInstall] = useState<InstallEvent>()
+  useEffect(() => {
+    const onHash = () => { setPath(route()); setMore(false); window.scrollTo(0, 0) }
+    const onInstall = (e: globalThis.Event) => { e.preventDefault(); setInstall(e as InstallEvent) }
+    window.addEventListener('hashchange', onHash)
+    window.addEventListener('beforeinstallprompt', onInstall)
+    return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('beforeinstallprompt', onInstall) }
+  }, [])
+
+  const id = path.match(/^\/projects\/([\w-]+)$/)?.[1]
+  const videoId = path.match(/^\/video\/([\w-]+)$/)?.[1]
+  const module = MODULES.find(m => m.path === path)
+  const page = videoId ? <VideoStudio key={videoId} id={videoId} />
+    : path === '/video' ? <VideoHome />
+    : id && id !== 'new' ? <ProjectPage key={id} id={id} />
+    : path === '/projects' || id === 'new' ? <Projects key={id ?? 'list'} creating={id === 'new'} />
+    : path === '/image' ? <ImageStudio />
+    : path === '/audio' ? <AudioStudio />
+    : path === '/writing' ? <WritingStudio />
+    : path === '/documents' ? <Documents />
+    : path === '/social' ? <Social />
+    : path === '/marketing' ? <Marketing />
+    : path === '/dashboard' ? <Dashboard name={settings.displayName} />
+    : path === '/settings' ? <SettingsPage settings={settings} onChange={setSettings} />
+    : module?.phase ? <Planned m={module} />
+    : <><Heading title="Page not found" /><a className="btn" href="#/dashboard">Go to dashboard</a></>
+
+  if (path === '/') return <div className={settings.calm ? 'calm' : ''}><Home /></div>
+
+  const tabs = ['/dashboard', '/video', '/projects'].map(p => MODULES.find(m => m.path === p)!)
+  return (
+    <div className={settings.calm ? 'calm' : ''}>
+      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col gap-0.5 overflow-y-auto border-r border-white/10 bg-ink/80 p-3 lg:flex">
+        <a href="#/" className="mb-3 px-3 py-2 text-lg font-extrabold tracking-wide">CREATOR<span className="text-violet-400">X</span> AI</a>
+        {MODULES.map(m => <NavLink key={m.path} m={m} path={path} />)}
+      </aside>
+      <div className="lg:pl-60">
+        <header className="flex items-center justify-between gap-3 px-4 py-3">
+          <a href="#/" className="font-extrabold tracking-wide lg:invisible">CREATOR<span className="text-violet-400">X</span> AI</a>
+          {install && <button className="btn" onClick={() => { void install.prompt(); setInstall(undefined) }}>Install app</button>}
+        </header>
+        <main key={path} className="fade mx-auto max-w-5xl px-4 pb-28 lg:pb-10">{page}</main>
+      </div>
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-4 border-t border-white/10 bg-ink/95 pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {tabs.map(m => <a key={m.path} href={'#' + m.path} className={`flex min-h-16 flex-col items-center justify-center gap-1 text-xs ${path.startsWith(m.path) ? 'text-violet-300' : 'text-slate-400'}`}><m.icon size={21} />{m.label}</a>)}
+        <button className="flex min-h-16 cursor-pointer flex-col items-center justify-center gap-1 text-xs text-slate-400" onClick={() => setMore(true)}><Menu size={21} />More</button>
+      </nav>
+      {more && <Modal title="All areas" onClose={() => setMore(false)}>
+        <div className="grid grid-cols-1 gap-1">{MODULES.map(m => <NavLink key={m.path} m={m} path={path} onClick={() => setMore(false)} />)}</div>
+      </Modal>}
+    </div>
+  )
+}

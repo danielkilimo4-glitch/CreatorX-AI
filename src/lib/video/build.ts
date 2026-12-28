@@ -1,0 +1,121 @@
+/** Pure functions that turn an edit into FFmpeg arguments. No browser APIs, so they are unit-testable. */
+export type Ratio = 'original' | '9:16' | '16:9' | '1:1' | '4:5'
+export interface Segment { id: string; fileId: string; start: number; end: number }
+export interface Cue { id: string; start: number; end: number; text: string }
+export interface EditDoc {
+  segments: Segment[]; ratio: Ratio; fit: 'fill' | 'fit'; focusX: number; focusY: number
+  quality: 480 | 720 | 1080; speed: number; fade: boolean; volume: number
+  title: string; titlePos: 'top' | 'middle' | 'bottom'; subtitles: Cue[]
+  musicId: string; musicVolume: number; musicRights: boolean
+}
+export interface Info { duration: number; width: number; height: number; hasAudio: boolean }
+
+export const emptyDoc = (): EditDoc => ({
+  segments: [], ratio: '9:16', fit: 'fill', focusX: 0.5, focusY: 0.5, quality: 720, speed: 1, fade: false, volume: 1,
+  title: '', titlePos: 'top', subtitles: [], musicId: '', musicVolume: 0.3, musicRights: false,
+})
+
+export const segmentLength = (s: Segment, speed: number) => Math.max(0, s.end - s.start) / speed
+export const totalLength = (d: EditDoc) => d.segments.reduce((t, s) => t + segmentLength(s, d.speed), 0)
+export const offsetOf = (d: EditDoc, index: number) => d.segments.slice(0, index).reduce((t, s) => t + segmentLength(s, d.speed), 0)
+
+const even = (n: number) => Math.max(2, Math.round(n / 2) * 2)
+export function outputSize(ratio: Ratio, quality: number, first: Info): [number, number] {
+  const [a, b] = ratio === 'original' ? [first.width, first.height] : ratio.split(':').map(Number)
+  return a >= b ? [even(quality * a / b), quality] : [quality, even(quality * b / a)]
+}
+
+export function parseInfo(log: string): Info {
+  const d = log.match(/Duration: (\d+):(\d+):([\d.]+)/)
+  const video = log.split('\n').find(l => /Stream #.*Video:/.test(l))
+  const size = video?.match(/, (\d{2,5})x(\d{2,5})/)
+  const rotated = /rotation of -?90|rotate\s*:\s*(90|270)/.test(log)
+  const w = size ? Number(size[1]) : 0, h = size ? Number(size[2]) : 0
+  return {
+    duration: d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : 0,
+    width: rotated ? h : w, height: rotated ? w : h,
+    hasAudio: /Stream #.*Audio:/.test(log),
+  }
+}
+
+export interface Overlay { file: string; y: number; from?: number; to?: number }
+const n = (x: number) => x.toFixed(3)
+
+/** Render one timeline segment to a normalised MP4 so that segments can be joined without re-encoding. */
+export function segmentArgs(o: { doc: EditDoc; seg: Segment; input: string; info: Info; size: [number, number]; overlays: Overlay[]; index: number; count: number; output: string }) {
+  const { doc, seg, input, info, size: [W, H], overlays, index, count, output } = o
+  const len = segmentLength(seg, doc.speed)
+  const args = ['-ss', n(seg.start), '-t', n(seg.end - seg.start), '-i', input]
+  for (const ov of overlays) args.push('-i', ov.file)
+  if (!info.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo')
+
+  const frame = doc.fit === 'fill'
+    ? `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${W}:${H}:(iw-ow)*${doc.focusX}:(ih-oh)*${doc.focusY}`
+    : `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black`
+  const v = [frame, 'setsar=1', `setpts=(PTS-STARTPTS)/${doc.speed}`, 'fps=30']
+  const fadeIn = doc.fade && index > 0, fadeOut = doc.fade && index < count - 1
+  const fd = Math.min(0.3, len / 2)
+  const graph = [`[0:v]${v.join(',')}[v0]`]
+  overlays.forEach((ov, i) => {
+    const enable = ov.from === undefined ? '' : `:enable='between(t,${n(ov.from)},${n(ov.to!)})'`
+    graph.push(`[v${i}][${i + 1}:v]overlay=0:${ov.y}${enable}[v${i + 1}]`)
+  })
+  const tail = [fadeIn && `fade=t=in:st=0:d=${n(fd)}`, fadeOut && `fade=t=out:st=${n(len - fd)}:d=${n(fd)}`, 'format=yuv420p'].filter(Boolean)
+  graph.push(`[v${overlays.length}]${tail.join(',')}[v]`)
+
+  const a = info.hasAudio
+    ? [`asetpts=PTS-STARTPTS`, `atempo=${doc.speed}`, `volume=${doc.volume}`, 'aresample=44100', 'aformat=channel_layouts=stereo', 'apad',
+       fadeIn && `afade=t=in:st=0:d=${n(fd)}`, fadeOut && `afade=t=out:st=${n(len - fd)}:d=${n(fd)}`].filter(Boolean)
+    : ['anull']
+  graph.push(`[${info.hasAudio ? 0 : overlays.length + 1}:a]${a.join(',')}[a]`)
+
+  args.push('-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[a]', '-t', n(len),
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2', output)
+  return args
+}
+
+export const concatArgs = (list: string, output: string) => ['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', output]
+
+export const musicArgs = (video: string, music: string, volume: number, output: string) => [
+  '-i', video, '-stream_loop', '-1', '-i', music,
+  '-filter_complex', `[1:a]volume=${volume},aresample=44100[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]`,
+  '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output,
+]
+
+/** Turns FFmpeg silencedetect output into the spoken/sounding ranges to keep. */
+export function keepRanges(log: string, start: number, end: number, pad = 0.15): [number, number][] {
+  const length = end - start
+  const events = [...log.matchAll(/silence_(start|end): (-?[\d.]+)/g)]
+  const keep: [number, number][] = []
+  let from: number | null = 0
+  for (const [, kind, value] of events) {
+    const t = Math.min(length, Math.max(0, Number(value)))
+    if (kind === 'start' && from !== null) {
+      if (t > from + 0.05) keep.push([from, Math.min(length, t + pad)])
+      from = null
+    } else if (kind === 'end') from = Math.max(0, t - pad)
+  }
+  if (from !== null && length - from > pad + 0.05) keep.push([from, length])
+  return keep.map(([a, b]) => [start + a, start + b])
+}
+
+export const sceneTimes = (log: string) => [...log.matchAll(/pts_time:([\d.]+)/g)].map(m => Number(m[1]))
+
+const stamp = (t: number) => {
+  const ms = Math.round(t * 1000), p = (x: number, l = 2) => String(x).padStart(l, '0')
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`
+}
+export const toSrt = (cues: Cue[]) => [...cues].sort((a, b) => a.start - b.start)
+  .map((c, i) => `${i + 1}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}\n`).join('\n')
+
+export function parseSrt(text: string): Omit<Cue, 'id'>[] {
+  const time = /(?:(\d+):)?(\d\d):(\d\d)[,.](\d{3})\s*-->\s*(?:(\d+):)?(\d\d):(\d\d)[,.](\d{3})/
+  const sec = (h: string | undefined, m: string, s: string, ms: string) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000
+  return text.replace(/\r/g, '').split(/\n\s*\n/).flatMap(block => {
+    const lines = block.split('\n'), i = lines.findIndex(l => time.test(l))
+    if (i < 0) return []
+    const m = lines[i].match(time)!
+    const body = lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').trim()
+    return body ? [{ start: sec(m[1], m[2], m[3], m[4]), end: sec(m[5], m[6], m[7], m[8]), text: body }] : []
+  })
+}

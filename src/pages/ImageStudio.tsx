@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from 'react'
+import { addFile, readFile } from '../lib/db'
+import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../studio'
+import { ErrorNote, message } from '../ui'
+
+const SIZES = { Original: [0, 0], 'Square post 1:1': [1080, 1080], 'Portrait 4:5': [1080, 1350], 'Story or poster 9:16': [1080, 1920], 'YouTube thumbnail': [1280, 720] } as const
+interface Design { imageId: string; size: keyof typeof SIZES; fit: 'fill' | 'fit'; x: number; y: number; rotate: number; brightness: number; contrast: number; saturate: number; gray: boolean; bg: string; headline: string; subline: string; color: string; textSize: number; textY: number }
+const start = (): Design => ({ imageId: '', size: 'Square post 1:1', fit: 'fill', x: 0.5, y: 0.5, rotate: 0, brightness: 100, contrast: 100, saturate: 100, gray: false, bg: '#4c1d95', headline: '', subline: '', color: '#ffffff', textSize: 8, textY: 0.5 })
+
+function lines(ctx: CanvasRenderingContext2D, text: string, width: number) {
+  const out: string[] = []
+  let current = ''
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = current ? `${current} ${word}` : word
+    if (current && ctx.measureText(next).width > width) { out.push(current); current = word } else current = next
+  }
+  return current ? [...out, current] : out
+}
+
+function draw(canvas: HTMLCanvasElement, d: Design, img?: ImageBitmap) {
+  const turned = d.rotate % 180 !== 0
+  const iw = img ? (turned ? img.height : img.width) : 0, ih = img ? (turned ? img.width : img.height) : 0
+  let [W, H] = SIZES[d.size] as readonly number[]
+  if (!W) { const k = img ? Math.min(1, 2400 / Math.max(iw, ih)) : 1; [W, H] = img ? [Math.round(iw * k), Math.round(ih * k)] : [1080, 1080] }
+  canvas.width = W; canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = d.bg; ctx.fillRect(0, 0, W, H)
+  if (img) {
+    const scale = (d.fit === 'fill' ? Math.max : Math.min)(W / iw, H / ih)
+    ctx.save()
+    ctx.filter = `brightness(${d.brightness}%) contrast(${d.contrast}%) saturate(${d.saturate}%) grayscale(${d.gray ? 1 : 0})`
+    ctx.translate((W - iw * scale) * d.x + iw * scale / 2, (H - ih * scale) * d.y + ih * scale / 2)
+    ctx.rotate(d.rotate * Math.PI / 180)
+    ctx.drawImage(img, -img.width * scale / 2, -img.height * scale / 2, img.width * scale, img.height * scale)
+    ctx.restore()
+  }
+  const size = Math.min(W, H) * d.textSize / 100
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = d.color
+  ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = size * 0.3
+  const rows = ([[d.headline, size, 800], [d.subline, size * 0.55, 500]] as const).flatMap(([text, s, weight]) => {
+    const font = `${weight} ${s}px system-ui, Roboto, sans-serif`
+    ctx.font = font
+    return lines(ctx, text, W * 0.88).map(t => ({ t, font, h: s * 1.25 }))
+  })
+  const total = rows.reduce((a, r) => a + r.h, 0)
+  let y = (H - total) * d.textY
+  for (const r of rows) { ctx.font = r.font; ctx.fillText(r.t, W / 2, y + r.h / 2, W * 0.94); y += r.h }
+}
+
+function Editor({ project, files, refresh }: StudioProps) {
+  const [d, setD, saveError] = useProjectData<Design>(project, 'image', start)
+  const [img, setImg] = useState<ImageBitmap>()
+  const [out, setOut] = useState<{ blob: Blob; name: string }>()
+  const [format, setFormat] = useState('png')
+  const [error, setError] = useState('')
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const images = files.filter(f => f.mime.startsWith('image/'))
+  const file = images.find(f => f.id === d.imageId)
+
+  useEffect(() => {
+    if (!file) { setImg(undefined); return }
+    let live = true
+    readFile(file).then(b => createImageBitmap(b)).then(i => live && setImg(i)).catch(() => live && setError('This image couldn’t be opened.'))
+    return () => { live = false }
+  }, [file?.id])
+  useEffect(() => { if (canvas.current) draw(canvas.current, d, img); setOut(undefined) }, [d, img])
+  const set = (p: Partial<Design>) => setD(v => ({ ...v, ...p }))
+  const slider = (label: string, k: 'x' | 'y' | 'brightness' | 'contrast' | 'saturate' | 'textSize' | 'textY', min: number, max: number, step: number) =>
+    <label>{label}<input type="range" className="w-full accent-violet-500" min={min} max={max} step={step} value={d[k]} onChange={e => set({ [k]: Number(e.target.value) })} /></label>
+
+  return (
+    <div className="space-y-4">
+      <canvas ref={canvas} aria-label="Image preview" className="mx-auto max-h-[55dvh] max-w-full rounded-xl" />
+      <section className="card grid grid-cols-2 gap-3 text-sm">
+        <label className="btn btn-primary col-span-2">Upload image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" aria-label="Upload image" onChange={async e => {
+          const f = e.target.files?.[0]; e.target.value = ''
+          if (!f) return
+          try { setError(''); const m = await addFile(project.id, f); await refresh(); set({ imageId: m.id }) } catch (err) { setError(message(err)) }
+        }} /></label>
+        <label className="col-span-2">Image<select className="field mt-1" value={d.imageId} onChange={e => set({ imageId: e.target.value })}><option value="">No image (plain colour)</option>{images.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label>Size<select className="field mt-1" aria-label="Size" value={d.size} onChange={e => set({ size: e.target.value as Design['size'] })}>{Object.keys(SIZES).map(s => <option key={s}>{s}</option>)}</select></label>
+        <label>Fit<select className="field mt-1" value={d.fit} onChange={e => set({ fit: e.target.value as Design['fit'] })}><option value="fill">Crop to fill</option><option value="fit">Show all</option></select></label>
+        {slider('Position left ↔ right', 'x', 0, 1, 0.01)}{slider('Position up ↔ down', 'y', 0, 1, 0.01)}
+        {slider('Brightness', 'brightness', 40, 160, 5)}{slider('Contrast', 'contrast', 40, 160, 5)}{slider('Colour strength', 'saturate', 0, 200, 5)}
+        <label>Background<input type="color" className="field mt-1" value={d.bg} onChange={e => set({ bg: e.target.value })} /></label>
+        <button type="button" className="btn" onClick={() => set({ rotate: (d.rotate + 90) % 360 })}>Rotate</button>
+        <button type="button" className="btn" aria-pressed={d.gray} onClick={() => set({ gray: !d.gray })}>{d.gray ? 'Colour' : 'Black and white'}</button>
+      </section>
+      <section className="card grid grid-cols-2 gap-3 text-sm">
+        <label className="col-span-2">Headline<input className="field mt-1" maxLength={120} value={d.headline} onChange={e => set({ headline: e.target.value })} /></label>
+        <label className="col-span-2">Smaller text<input className="field mt-1" maxLength={200} value={d.subline} onChange={e => set({ subline: e.target.value })} /></label>
+        {slider('Text size', 'textSize', 3, 16, 0.5)}{slider('Text height', 'textY', 0.02, 0.98, 0.02)}
+        <label>Text colour<input type="color" className="field mt-1" value={d.color} onChange={e => set({ color: e.target.value })} /></label>
+      </section>
+      <section className="card">
+        <div className="flex gap-2">
+          <select className="field" aria-label="Format" value={format} onChange={e => { setFormat(e.target.value); setOut(undefined) }}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select>
+          <button type="button" className="btn btn-primary shrink-0" onClick={() => canvas.current!.toBlob(blob => {
+            if (!blob || blob.type !== `image/${format}`) return setError(`This browser can’t export ${format.toUpperCase()}.`)
+            setError(''); setOut({ blob, name: `${fileStem(d.headline || project.name)}.${format === 'jpeg' ? 'jpg' : format}` })
+          }, `image/${format}`, 0.92)}>Create image</button>
+        </div>
+        <ErrorNote text={error || saveError} />
+        {out && <Output {...out} project={project} refresh={refresh} />}
+        <p className="mt-2 text-xs text-slate-500">AI image generation and background removal need a provider and aren’t connected.</p>
+      </section>
+    </div>
+  )
+}
+export default () => <Studio title="Image Studio" sub="Posts, posters and thumbnails." type="image">{p => <Editor {...p} />}</Studio>

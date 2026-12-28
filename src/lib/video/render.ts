@@ -1,0 +1,106 @@
+import { listFiles, readFile, type FileMeta } from '../db'
+import type { Engine } from './engine'
+import { concatArgs, musicArgs, offsetOf, outputSize, parseInfo, segmentArgs, segmentLength, type EditDoc, type Info, type Overlay } from './build'
+
+/** Draws text to a transparent PNG, so any device font and language works. */
+async function textImage(text: string, W: number, H: number, scale: number) {
+  const size = Math.round(Math.min(W, H) * scale), pad = Math.round(size * 0.35), line = Math.round(size * 1.25)
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!
+  const font = `700 ${size}px system-ui, Roboto, sans-serif`
+  ctx.font = font
+  const lines: string[] = []
+  for (const paragraph of text.split('\n')) {
+    let current = ''
+    for (const word of paragraph.split(/\s+/)) {
+      const next = current ? `${current} ${word}` : word
+      if (current && ctx.measureText(next).width > W * 0.86) { lines.push(current); current = word } else current = next
+    }
+    lines.push(current)
+  }
+  canvas.width = W
+  canvas.height = Math.min(H, lines.length * line + pad * 2)
+  ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  lines.forEach((l, i) => {
+    const y = pad + line * i + line / 2, width = Math.min(ctx.measureText(l).width, W * 0.92)
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect((W - width) / 2 - pad, y - line / 2, width + pad * 2, line)
+    ctx.fillStyle = '#fff'; ctx.fillText(l, W / 2, y, W * 0.92)
+  })
+  const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/png'))
+  if (!blob) throw new Error('Couldn’t draw the text overlay.')
+  return { blob, height: canvas.height }
+}
+
+export async function load(engine: Engine, file: FileMeta, name: string): Promise<Info> {
+  await engine.write(name, await readFile(file))
+  const info = parseInfo((await engine.exec(['-hide_banner', '-i', name])).log)
+  return info
+}
+
+export async function renderVideo(engine: Engine, projectId: string, doc: EditDoc, progress: (text: string, fraction?: number) => void) {
+  if (!doc.segments.length) throw new Error('Add at least one clip to the timeline.')
+  if (doc.musicId && !doc.musicRights) throw new Error('Confirm you have the right to use the background audio.')
+  const files = new Map((await listFiles(projectId)).map(f => [f.id, f]))
+  const sources = new Map<string, { name: string; info: Info }>()
+  const made: string[] = []
+  const put = async (name: string, blob: Blob) => { made.push(name); await engine.write(name, blob) }
+  try {
+    for (const seg of doc.segments) {
+      if (sources.has(seg.fileId)) continue
+      const file = files.get(seg.fileId)
+      if (!file) throw new Error('A clip on the timeline was deleted from the project. Remove it and try again.')
+      progress(`Reading ${file.name}…`)
+      const name = `in${sources.size}`
+      made.push(name)
+      const info = await load(engine, file, name)
+      if (!info.width) throw new Error(`${file.name} has no readable video.`)
+      sources.set(seg.fileId, { name, info })
+    }
+    const size = outputSize(doc.ratio, doc.quality, sources.get(doc.segments[0].fileId)!.info)
+    const [W, H] = size, parts: string[] = []
+    for (const [index, seg] of doc.segments.entries()) {
+      const at = offsetOf(doc, index), len = segmentLength(seg, doc.speed)
+      const overlays: Overlay[] = []
+      const images: string[] = []
+      const addText = async (text: string, scale: number, pos: (h: number) => number, window?: [number, number]) => {
+        const img = await textImage(text, W, H, scale), name = `t${index}_${overlays.length}.png`
+        await put(name, img.blob); images.push(name)
+        overlays.push({ file: name, y: Math.round(pos(img.height)), from: window?.[0], to: window?.[1] })
+      }
+      if (doc.title.trim()) await addText(doc.title.trim(), 0.075, h => doc.titlePos === 'top' ? H * 0.08 : doc.titlePos === 'middle' ? (H - h) / 2 : H * 0.74 - h)
+      for (const cue of doc.subtitles) {
+        const from = Math.max(0, cue.start - at), to = Math.min(len, cue.end - at)
+        if (to - from > 0.03 && cue.text.trim()) await addText(cue.text.trim(), 0.055, h => H * 0.9 - h, [from, to])
+      }
+      const source = sources.get(seg.fileId)!, output = `part${index}.mp4`
+      made.push(output)
+      const label = `Rendering clip ${index + 1} of ${doc.segments.length}`
+      progress(label, index / doc.segments.length)
+      engine.onLog = line => {
+        const m = line.match(/time=(\d+):(\d+):([\d.]+)/)
+        if (m) progress(label, (index + Math.min(1, (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) / len)) / doc.segments.length)
+      }
+      await engine.make(segmentArgs({ doc, seg, input: source.name, info: source.info, size, overlays, index, count: doc.segments.length, output }), output)
+      engine.onLog = () => {}
+      for (const i of images) await engine.remove(i)
+      parts.push(output)
+    }
+    progress('Joining clips…', 0.97)
+    await put('list.txt', new Blob([parts.map(p => `file '${p}'`).join('\n')]))
+    made.push('joined.mp4')
+    let result = await engine.make(concatArgs('list.txt', 'joined.mp4'), 'joined.mp4')
+    if (doc.musicId) {
+      const music = files.get(doc.musicId)
+      if (!music) throw new Error('The background audio file was deleted.')
+      progress('Mixing background audio…', 0.98)
+      await put('music', await readFile(music))
+      made.push('mixed.mp4')
+      result = await engine.make(musicArgs('joined.mp4', 'music', doc.musicVolume, 'mixed.mp4'), 'mixed.mp4')
+    }
+    const data = await engine.read(result)
+    if (!data.length) throw new Error('The export came out empty.')
+    return new Blob([data], { type: 'video/mp4' })
+  } finally {
+    engine.onLog = () => {}
+    if (!engine.dead) for (const name of made) await engine.remove(name)
+  }
+}
