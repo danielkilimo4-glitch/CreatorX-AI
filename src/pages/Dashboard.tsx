@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react'
 import { listEvents, listFiles, listProjects, type Event, type Project } from '../lib/db'
 import { currentPlan, formatBytes } from '../lib/plans'
 import { MODULES } from '../lib/modules'
+import { matchTools } from '../lib/intent'
 import { Heading, ErrorNote, when, message } from '../ui'
 
 export default function Dashboard({ name }: { name: string }) {
   const [data, setData] = useState<{ projects: Project[]; files: number; bytes: number; events: Event[] }>()
   const [error, setError] = useState('')
+  const [want, setWant] = useState('')
+  const matches = matchTools(want)
   useEffect(() => {
     Promise.all([listProjects(), listFiles(), listEvents()])
       .then(([projects, files, events]) => setData({ projects, files: files.length, bytes: files.reduce((s, f) => s + f.size, 0), events: events.slice(0, 5) }))
@@ -17,6 +20,14 @@ export default function Dashboard({ name }: { name: string }) {
     <>
       <Heading title={name ? `Welcome, ${name}` : 'Welcome to CREATORX AI'} sub="Create More. Do More." />
       <ErrorNote text={error} />
+      <section className="card mb-4">
+        <label className="block text-sm font-semibold">What do you want to make?
+          <input className="field mt-2 font-normal" placeholder="e.g. a poster for my shop" value={want} onChange={e => setWant(e.target.value)} /></label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {MODULES.filter(m => matches.includes(m.path)).map(m => <a key={m.path} href={'#' + m.path} className="btn btn-primary"><m.icon size={18} />Open {m.label}</a>)}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">{want && !matches.length ? 'No match. Try words like video, poster or invoice.' : 'Points you to the right tool. It isn’t AI.'}</p>
+      </section>
       {!data && !error && <p role="status" className="text-slate-400">Loading…</p>}
       {data && <>
         <div className="grid grid-cols-3 gap-3">

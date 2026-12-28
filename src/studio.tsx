@@ -60,6 +60,7 @@ export function useProjectData<T>(project: Project, key: string, initial: () => 
   const flush = useCallback(() => {
     if (!dirty.current) return
     dirty.current = false
+    project.data = { ...project.data, [key]: latest.current }
     saveData(project.id, key, latest.current).catch(e => setError(message(e)))
   }, [project.id, key])
   useEffect(() => { const t = setTimeout(flush, 200); return () => clearTimeout(t) }, [value, flush])

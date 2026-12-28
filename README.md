@@ -13,6 +13,7 @@ Needs Node 22+.
     python3 tests/e2e_video.py  # real video exports checked with ffprobe
     python3 tests/e2e_site.py   # homepage and other studios (also needs pypdf)
     npm run build:preview # single HTML file in dist-preview/
+    npm run build:lite    # small build, video engine from a CDN
 
 Hosting (only when you approve): upload the contents of the website ZIP (or `dist/`) to a static HTTPS host.
 The video engine file is about 35 MB, so the host must allow files that large (check its per-file limit).
@@ -48,7 +49,8 @@ Licence: `@ffmpeg/core` is GPL-2.0-or-later (it includes x264). Get licence advi
 - Image: upload or plain background, preset sizes, crop position, rotate, colour adjustments, headline text, PNG/JPEG/WebP
 - Audio: trim, join, volume, noise reduction, MP3/WAV/M4A
 - Writing: blank outlines, a copyable brief for an outside AI assistant, editor, text and PDF export (Latin text)
-- Documents: invoices and quotations with VAT, PDF (not eTIMS tax invoices)
+- Documents: invoices and quotations with VAT (not eTIMS tax invoices), tasks, meeting notes
+- Backup and restore of all projects; keyword-based tool finder (not AI)
 - Social: content calendar, caption copy, CSV export. No automatic posting or analytics
 - Marketing: campaign planner, plan PDF, add post ideas to the calendar
 
@@ -56,7 +58,7 @@ Licence: `@ffmpeg/core` is GPL-2.0-or-later (it includes x264). Get licence advi
 - AI agent and specialist agents (needs a server and an AI model key)
 - Built-in AI writing, image generation, background removal, transcription, voiceover
 - Automations and scheduling
-- Presentations, spreadsheets, task management
+- Presentations and spreadsheets
 - Testing on physical Android phones, security review
 
 Also missing: authentication, backend, cloud database and object storage, rate limiting, usage monitoring.

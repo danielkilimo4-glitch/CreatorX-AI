@@ -4,6 +4,7 @@ import { makePdf } from '../lib/pdf'
 import { loadSettings } from '../lib/settings'
 import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../studio'
 import { ErrorNote, message } from '../ui'
+import { Tasks, Notes } from './Tasks'
 
 function Editor({ project, refresh }: StudioProps) {
   const [inv, setInv, saveError] = useProjectData<Invoice>(project, 'invoice', () => ({ kind: 'Invoice', number: '001', date: today(), from: loadSettings().business, client: '', items: [{ description: '', qty: 1, price: 0 }], vat: 0, notes: '' }))
@@ -57,4 +58,14 @@ function Editor({ project, refresh }: StudioProps) {
     </div>
   )
 }
-export default () => <Studio title="Documents" sub="Invoices and quotations as PDF." type="general">{p => <Editor {...p} />}</Studio>
+const TABS = ['Invoices', 'Tasks', 'Meeting notes'] as const
+function Tabs(p: StudioProps) {
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Invoices')
+  return (
+    <>
+      <div className="mb-4 grid grid-cols-3 gap-2">{TABS.map(t => <button key={t} type="button" aria-pressed={tab === t} className={`btn !px-2 ${tab === t ? 'btn-primary' : ''}`} onClick={() => setTab(t)}>{t}</button>)}</div>
+      {tab === 'Invoices' ? <Editor {...p} /> : tab === 'Tasks' ? <Tasks {...p} /> : <Notes {...p} />}
+    </>
+  )
+}
+export default () => <Studio title="Documents" sub="Invoices, quotations, tasks and meeting notes." type="general">{p => <Tabs {...p} />}</Studio>

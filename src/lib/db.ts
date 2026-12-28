@@ -135,3 +135,22 @@ export async function deleteEverything() {
   for (const s of ['projects', 'files', 'blobs', 'events'] as const) tx.objectStore(s).clear()
   await tx.done
 }
+
+/** Restores one project in a single transaction. Returns false if it already exists. */
+export async function importProject(project: Project, files: { meta: FileMeta; bytes: Uint8Array }[], events: Event[]) {
+  if (await getProject(project.id)) return false
+  if ((await (await db()).count('projects')) >= currentPlan.maxProjects) throw new Error(`the ${currentPlan.name} plan allows ${currentPlan.maxProjects} projects.`)
+  let used = await usedBytes()
+  const rows = files.map(({ meta, bytes }) => {
+    const problem = checkFile({ name: meta.name, type: meta.mime, size: bytes.length }, used)
+    if (problem) throw new Error(problem)
+    used += bytes.length
+    return { meta: { ...meta, size: bytes.length, projectId: project.id }, data: bytes.slice().buffer as ArrayBuffer }
+  })
+  const tx = (await db()).transaction(['projects', 'files', 'blobs', 'events'], 'readwrite')
+  tx.objectStore('projects').add(project)
+  for (const r of rows) { tx.objectStore('files').put(r.meta); tx.objectStore('blobs').put({ data: r.data }, r.meta.id) }
+  for (const e of events) tx.objectStore('events').put(e)
+  await tx.done
+  return true
+}

@@ -13,7 +13,7 @@ export const MODULES: Module[] = [
   { path: '/writing', label: 'Writing Studio', icon: PenLine, blurb: 'Outlines, editing and PDF export.' },
   { path: '/social', label: 'Social Media', icon: Share2, blurb: 'A content calendar for your platforms.' },
   { path: '/marketing', label: 'Marketing', icon: Megaphone, blurb: 'Plan campaigns and fill your calendar.' },
-  { path: '/documents', label: 'Documents', icon: FileText, blurb: 'Invoices and quotations in KES.' },
+  { path: '/documents', label: 'Documents', icon: FileText, blurb: 'Invoices, quotations, tasks and notes.' },
   { path: '/projects', label: 'Projects', icon: FolderKanban },
   { path: '/automations', label: 'Automations', icon: Workflow, phase: 5, summary: 'Chain tools into repeatable workflows.', planned: ['Manual and scheduled triggers', 'History and error handling', 'Approval checkpoints'], needs: 'A backend with a job queue.' },
   { path: '/settings', label: 'Settings', icon: Settings },

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
 import { MODULES, type Module } from './lib/modules'
 import { loadSettings } from './lib/settings'
@@ -6,15 +6,27 @@ import { Heading, Modal } from './ui'
 import Dashboard from './pages/Dashboard'
 import Projects from './pages/Projects'
 import ProjectPage from './pages/Project'
-import VideoStudio, { VideoHome } from './pages/Video'
+const VideoStudio = lazy(() => import('./pages/Video'))
+const VideoHome = lazy(() => import('./pages/Video').then(m => ({ default: m.VideoHome })))
 import Home from './pages/Home'
-import ImageStudio from './pages/ImageStudio'
-import AudioStudio from './pages/AudioStudio'
-import WritingStudio from './pages/WritingStudio'
-import Documents from './pages/Documents'
-import Social from './pages/Social'
-import Marketing from './pages/Marketing'
+const ImageStudio = lazy(() => import('./pages/ImageStudio'))
+const AudioStudio = lazy(() => import('./pages/AudioStudio'))
+const WritingStudio = lazy(() => import('./pages/WritingStudio'))
+const Documents = lazy(() => import('./pages/Documents'))
+const Social = lazy(() => import('./pages/Social'))
+const Marketing = lazy(() => import('./pages/Marketing'))
 import SettingsPage from './pages/Settings'
+
+/** A screen can fail to load when the site has just been updated or the connection drops. */
+class LoadGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed
+      ? <div className="card"><p className="mb-3">This screen didn’t load. Check your connection and reload.</p><button className="btn btn-primary" onClick={() => location.reload()}>Reload</button></div>
+      : this.props.children
+  }
+}
 
 const route = () => location.hash.slice(1) || '/'
 type InstallEvent = globalThis.Event & { prompt: () => Promise<void> }
@@ -88,7 +100,7 @@ export default function App() {
           <a href="#/" className="font-extrabold tracking-wide lg:invisible">CREATOR<span className="text-violet-400">X</span> AI</a>
           {install && <button className="btn" onClick={() => { void install.prompt(); setInstall(undefined) }}>Install app</button>}
         </header>
-        <main key={path} className="fade mx-auto max-w-5xl px-4 pb-28 lg:pb-10">{page}</main>
+        <main key={path} className="fade mx-auto max-w-5xl px-4 pb-28 lg:pb-10"><LoadGuard><Suspense fallback={<p role="status">Loading…</p>}>{page}</Suspense></LoadGuard></main>
       </div>
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-4 border-t border-white/10 bg-ink/95 pb-[env(safe-area-inset-bottom)] lg:hidden">
         {tabs.map(m => <a key={m.path} href={'#' + m.path} className={`flex min-h-16 flex-col items-center justify-center gap-1 text-xs ${path.startsWith(m.path) ? 'text-violet-300' : 'text-slate-400'}`}><m.icon size={21} />{m.label}</a>)}

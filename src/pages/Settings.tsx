@@ -3,6 +3,9 @@ import { deleteEverything, usedBytes } from '../lib/db'
 import { clearSettings, loadSettings, saveSettings, type Settings } from '../lib/settings'
 import { currentPlan, formatBytes } from '../lib/plans'
 import { Heading, Confirm, ErrorNote, message } from '../ui'
+import { createBackup, restoreBackup } from '../lib/backup'
+import { download } from '../lib/zip'
+import { today } from '../lib/business'
 
 export default function SettingsPage({ settings, onChange }: { settings: Settings; onChange: (s: Settings) => void }) {
   const [form, setForm] = useState(settings)
@@ -11,6 +14,12 @@ export default function SettingsPage({ settings, onChange }: { settings: Setting
   const [used, setUsed] = useState(0)
   const [persisted, setPersisted] = useState<boolean>()
   const [confirm, setConfirm] = useState(false)
+  const [backup, setBackup] = useState('')
+  const [working, setWorking] = useState(false)
+  async function work(fn: () => Promise<string>) {
+    setWorking(true); setError(''); setBackup('Working…')
+    try { setBackup(await fn()) } catch (e) { setBackup(''); setError(message(e)) } finally { setWorking(false) }
+  }
   useEffect(() => {
     usedBytes().then(setUsed).catch(e => setError(message(e)))
     navigator.storage?.persisted?.().then(setPersisted).catch(() => {})
@@ -44,6 +53,24 @@ export default function SettingsPage({ settings, onChange }: { settings: Setting
           const ok = await navigator.storage.persist().catch(() => false)
           setPersisted(ok); if (!ok) setError('The browser declined. Installing the app to your home screen may help. Keep ZIP exports of important projects.')
         }}>Protect my data</button>}
+      </section>
+
+      <section className="card mt-4 text-sm">
+        <h2 className="mb-2 text-base font-semibold">Backup</h2>
+        <p className="mb-3 text-slate-300">Save all your work to one file, or bring it into another phone or browser. Restoring never overwrites existing projects.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn btn-primary" disabled={working} onClick={() => work(async () => { download(await createBackup(), `creatorx-backup-${today()}.zip`); return 'Backup downloaded. Keep it somewhere safe.' })}>Back up</button>
+          <label className={`btn ${working ? 'pointer-events-none opacity-50' : ''}`}>Restore<input type="file" accept=".zip,application/zip" className="sr-only" aria-label="Restore backup" onChange={e => {
+            const file = e.target.files?.[0]; e.target.value = ''
+            if (file) void work(async () => {
+              const r = await restoreBackup(file)
+              const s = loadSettings(); setForm(s); onChange(s); setUsed(await usedBytes())
+              if (r.problems.length) setError(r.problems.join('\n'))
+              return `Restored ${r.added} project(s). ${r.skipped} already here.`
+            })
+          }} /></label>
+        </div>
+        {backup && <p role="status" className="mt-2 text-emerald-300">{backup}</p>}
       </section>
 
       <section className="card mt-4 text-sm">
