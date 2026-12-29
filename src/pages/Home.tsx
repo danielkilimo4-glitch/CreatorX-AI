@@ -25,7 +25,7 @@ export default function Home() {
         </div>
         <section className="card mt-8">
           <h2 className="font-semibold">Your files stay with you</h2>
-          <p className="mt-1 text-sm text-slate-300">Editing happens in your browser. There is no account yet. If you use AI features, what you type to Daniel or the AI writer is sent to our AI server and provider. Auto subtitles send a clip’s sound only after you tick the consent box. Videos and images are never uploaded. Clearing browser data deletes your work, so download what you want to keep.</p>
+          <p className="mt-1 text-sm text-slate-300">Editing happens in your browser. An account is optional and backs up your written work and designs, not your videos. If you use AI features, what you type to Daniel or the AI writer is sent to our AI server and provider. Auto subtitles send a clip’s sound only after you tick the consent box. Videos and images are never uploaded. Clearing browser data deletes your work, so download what you want to keep.</p>
         </section>
         <p className="mt-6 text-sm text-slate-400">In development: {planned.map(m => m.label).join(' and ')}.</p>
       </main>

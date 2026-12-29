@@ -4,6 +4,7 @@ import { clearSettings, loadSettings, saveSettings, type Settings } from '../lib
 import { currentPlan, formatBytes } from '../lib/plans'
 import { Heading, Confirm, ErrorNote, message } from '../ui'
 import { createBackup, restoreBackup } from '../lib/backup'
+import { signOut } from '../lib/cloud'
 import { download } from '../lib/zip'
 import { today } from '../lib/business'
 
@@ -75,13 +76,13 @@ export default function SettingsPage({ settings, onChange }: { settings: Setting
 
       <section className="card mt-4 text-sm">
         <h2 className="mb-2 text-base font-semibold">Privacy</h2>
-        <p className="text-slate-300">There is no account. Projects, files, settings and your chat with Daniel are saved in this browser. When you use AI, the text you send (chat messages, writing details, voiceover scripts, picture descriptions) goes through our server to an AI provider (Groq by default). Auto subtitles send the sound of your clips, only after you agree. Our server does not store or log that content; the provider has its own privacy terms. Videos and images are not uploaded. <a className="underline" href="#/privacy">Read the privacy and terms page.</a> Anyone who can use this browser can see them. Clearing browser data deletes them.</p>
+        <p className="text-slate-300">Projects, files, settings and your chat with Daniel are saved in this browser. If you sign in, projects (not media files or video edits) are also copied to our cloud database. Deleting data here signs you out but keeps the cloud copy; delete that on the Account page. When you use AI, the text you send (chat messages, writing details, voiceover scripts, picture descriptions) goes through our server to an AI provider (Groq by default). Auto subtitles send the sound of your clips, only after you agree. Our server does not store or log that content; the provider has its own privacy terms. Videos and images are not uploaded. <a className="underline" href="#/privacy">Read the privacy and terms page.</a> Anyone who can use this browser can see them. Clearing browser data deletes them.</p>
         <button className="btn btn-danger mt-3" onClick={() => setConfirm(true)}>Delete all my data</button>
       </section>
       {confirm && <Confirm title="Delete all data?" message="Every project, file, draft and setting on this device will be permanently removed." action="Delete everything" onClose={() => setConfirm(false)}
         onConfirm={async () => {
           setConfirm(false)
-          try { await deleteEverything(); localStorage.removeItem('creatorx.daniel'); clearSettings(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
+          try { await signOut(); await deleteEverything(); localStorage.removeItem('creatorx.daniel'); clearSettings(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
           catch (e) { setError(message(e)) }
         }} />}
     </>

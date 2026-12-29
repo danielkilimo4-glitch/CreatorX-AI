@@ -4,7 +4,12 @@ import { Heading } from '../ui'
 /** Must match what the app really does. Update it whenever data handling changes. */
 const SECTIONS: [string, string[]][] = [
   ['Who runs this site', ['CREATORX AI is run by Daniel Kilimo in Kenya. Contact details are at the bottom of this page.']],
-  ['What stays on your device', ['Projects, videos, images, audio, documents, settings and your chat history are saved in this browser. We have no accounts and keep no copy. Anyone using this browser can see them. Clearing browser data deletes them.']],
+  ['What stays on your device', ['Projects, videos, images, audio, documents, settings and your chat history are saved in this browser. Without an account we keep no copy. Anyone using this browser can see them. Clearing browser data deletes them.']],
+  ['If you create an account', [
+    'We store your email, a scrambled (hashed) form of your password, and your projects: writing, documents, tasks, posts, campaigns and poster designs. These can include your clients’ names, so only add what you need.',
+    'Media files and video edits are not uploaded. Accounts and cloud data are held by Supabase in Germany. Each account can only reach its own projects; the site owner can access the database to run the service.',
+    'You can delete your account and cloud copy on the Account page.',
+  ]],
   ['What is sent when you use AI', [
     'Daniel: your messages, the chat so far, which screen you are on, and results of actions you approve.',
     'Write with AI: your topic, platform, audience, tone and the text in the box.',

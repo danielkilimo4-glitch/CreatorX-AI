@@ -77,6 +77,13 @@ export async function saveData(id: string, key: string, value: unknown) {
   await tx.done
 }
 
+/** Writes a project received from the cloud, keeping its own timestamps. */
+export async function putProject(project: Project) {
+  const d = await db()
+  if (!(await d.get('projects', project.id)) && (await d.count('projects')) >= currentPlan.maxProjects) throw new Error(`The ${currentPlan.name} plan allows ${currentPlan.maxProjects} projects on a device.`)
+  await d.put('projects', project)
+}
+
 export async function deleteProject(id: string) {
   const tx = (await db()).transaction(['projects', 'files', 'blobs', 'events'], 'readwrite')
   for (const key of await tx.objectStore('files').index('project').getAllKeys(id)) {

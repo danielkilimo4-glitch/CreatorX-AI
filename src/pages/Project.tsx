@@ -1,3 +1,4 @@
+import { forget } from '../lib/cloud'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, Trash2, Eye } from 'lucide-react'
 import { addFile, deleteFile, deleteProject, getProject, listEvents, listFiles, readFile, renameProject, saveDraft, type Event, type FileMeta, type Project } from '../lib/db'
@@ -142,7 +143,7 @@ export default function ProjectPage({ id }: { id: string }) {
       {dialog?.kind === 'delete' && <Confirm title="Delete project?" message={`“${project.name}”, its ${files.length} file(s), draft and history will be permanently removed.`} action="Delete permanently" onClose={close}
         onConfirm={async () => {
           close(); clearTimeout(pending.current.timer); pending.current = {}
-          try { await deleteProject(id); location.hash = '/projects' } catch (e) { setError(message(e)) }
+          try { await deleteProject(id); forget(id); location.hash = '/projects' } catch (e) { setError(message(e)) }
         }} />}
       {dialog?.kind === 'rename' && <Modal title="Rename project" onClose={close}>
         <form onSubmit={e => { e.preventDefault(); close(); void run('Renaming…', () => renameProject(id, newName)) }} className="space-y-3">

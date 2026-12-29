@@ -17,6 +17,8 @@ const Social = lazy(() => import('./pages/Social'))
 const Marketing = lazy(() => import('./pages/Marketing'))
 import SettingsPage from './pages/Settings'
 import Privacy from './pages/Privacy'
+import { maybeSignedIn, sync } from './lib/cloud'
+const Account = lazy(() => import('./pages/Account'))
 import LibraryPage from './pages/Library'
 import Daniel, { Chat } from './Daniel'
 
@@ -71,6 +73,15 @@ export default function App() {
     return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('beforeinstallprompt', onInstall) }
   }, [])
 
+  // Signed-in people are synced when the app opens and when they leave it.
+  useEffect(() => {
+    const run = () => { if (maybeSignedIn()) sync().catch(() => { /* the Account page reports problems */ }) }
+    const hidden = () => { if (document.visibilityState === 'hidden') setTimeout(run, 500) }
+    run()
+    document.addEventListener('visibilitychange', hidden)
+    return () => document.removeEventListener('visibilitychange', hidden)
+  }, [])
+
   const id = path.match(/^\/projects\/([\w-]+)$/)?.[1]
   const videoId = path.match(/^\/video\/([\w-]+)$/)?.[1]
   const module = MODULES.find(m => m.path === path)
@@ -87,6 +98,7 @@ export default function App() {
     : path === '/dashboard' ? <Dashboard name={settings.displayName} />
     : path === '/agent' ? <div className="flex h-[calc(100dvh-11rem)] min-h-[26rem] flex-col"><Heading title="AI Agent" sub="Daniel plans and drafts. You approve before anything is saved." /><Chat /></div>
     : path === '/library' ? <LibraryPage />
+    : path === '/account' ? <Account />
     : path === '/privacy' ? <Privacy />
     : path === '/settings' ? <SettingsPage settings={settings} onChange={setSettings} />
     : module?.phase ? <Planned m={module} />
