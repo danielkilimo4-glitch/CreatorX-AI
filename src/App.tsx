@@ -16,6 +16,7 @@ const Documents = lazy(() => import('./pages/Documents'))
 const Social = lazy(() => import('./pages/Social'))
 const Marketing = lazy(() => import('./pages/Marketing'))
 import SettingsPage from './pages/Settings'
+import Privacy from './pages/Privacy'
 import Daniel, { Chat } from './Daniel'
 
 /** A screen can fail to load when the site has just been updated or the connection drops. */
@@ -84,6 +85,7 @@ export default function App() {
     : path === '/marketing' ? <Marketing />
     : path === '/dashboard' ? <Dashboard name={settings.displayName} />
     : path === '/agent' ? <div className="flex h-[calc(100dvh-11rem)] min-h-[26rem] flex-col"><Heading title="AI Agent" sub="Daniel plans and drafts. You approve before anything is saved." /><Chat /></div>
+    : path === '/privacy' ? <Privacy />
     : path === '/settings' ? <SettingsPage settings={settings} onChange={setSettings} />
     : module?.phase ? <Planned m={module} />
     : <><Heading title="Page not found" /><a className="btn" href="#/dashboard">Go to dashboard</a></>

@@ -33,6 +33,7 @@ export default function Home() {
         {CONTACT.whatsapp && <a className="btn" href={`https://wa.me/${CONTACT.whatsapp}`} rel="noreferrer" target="_blank">WhatsApp</a>}
         {CONTACT.instagram && <a className="btn" href={`https://instagram.com/${CONTACT.instagram}`} rel="noreferrer" target="_blank">Instagram</a>}
         {CONTACT.email && <a className="btn" href={`mailto:${CONTACT.email}`}>Email</a>}
+        <a className="btn" href="#/privacy">Privacy and terms</a>
       </footer>
     </div>
   )
