@@ -6,8 +6,10 @@ const SECTIONS: [string, string[]][] = [
   ['Who runs this site', ['CREATORX AI is run by Daniel Kilimo in Kenya. Contact details are at the bottom of this page.']],
   ['What stays on your device', ['Projects, videos, images, audio, documents, settings and your chat history are saved in this browser. We have no accounts and keep no copy. Anyone using this browser can see them. Clearing browser data deletes them.']],
   ['What is sent when you use AI', [
-    'Daniel: your messages and the chat so far, including results of actions you approve.',
+    'Daniel: your messages, the chat so far, which screen you are on, and results of actions you approve.',
     'Write with AI: your topic, platform, audience, tone and the text in the box.',
+    'AI voiceover: the script you enter.',
+    'AI pictures (when switched on): your description, sent to Cloudflare.',
     'Auto subtitles: the sound of your clips, only after you tick the consent box.',
     'This goes through our server (hosted by Render in Germany) to an AI provider (Groq by default), which may process it outside Kenya. Do not send other people’s private information, passwords or ID numbers.',
     'Our server does not save this content. It uses your internet (IP) address briefly to limit heavy use. Render and the AI provider handle data under their own privacy terms.',

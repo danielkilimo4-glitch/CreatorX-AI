@@ -23,7 +23,7 @@ try:
             pg.goto(URL + '#/dashboard'); print('loaded', label, flush=True); expect(pg.get_by_role('heading', name='Welcome to CREATORX AI')).to_be_visible(); no_overflow()
             pg.get_by_role('link', name='New project').click()
             pg.get_by_label('Name').fill('Nairobi car reel')
-            pg.get_by_label('Type').select_option('video')
+            pg.get_by_role('dialog').get_by_label('Type').select_option('video')
             pg.get_by_role('button', name='Create project').click()
             expect(pg.get_by_role('heading', name='Nairobi car reel')).to_be_visible()
             pg.locator('input[type=file]').set_input_files([str(clip), str(tmp/'bad.exe')])

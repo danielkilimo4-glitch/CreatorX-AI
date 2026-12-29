@@ -69,7 +69,7 @@ export async function renderVideo(engine: Engine, projectId: string, doc: EditDo
       if (doc.title.trim()) await addText(doc.title.trim(), 0.075, h => doc.titlePos === 'top' ? H * 0.08 : doc.titlePos === 'middle' ? (H - h) / 2 : H * 0.74 - h)
       for (const cue of doc.subtitles) {
         const from = Math.max(0, cue.start - at), to = Math.min(len, cue.end - at)
-        if (to - from > 0.03 && cue.text.trim()) await addText(cue.text.trim(), 0.055, h => H * 0.9 - h, [from, to])
+        if (to - from > 0.03 && cue.text.trim()) await addText(cue.text.trim(), doc.subSize || 0.055, h => H * 0.9 - h, [from, to])
       }
       const source = sources.get(seg.fileId)!, output = `part${index}.mp4`
       made.push(output)

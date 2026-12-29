@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { systemPrompt, TOOLS, writingPrompt } from './prompts.mjs'
 
 const MB = 1024 * 1024
+const VOICES = ['hannah', 'autumn', 'diana', 'austin', 'daniel', 'troy']
 
 export function makeServer(env = process.env, fetcher = fetch) {
   const key = (env.AI_API_KEY || '').trim()
@@ -12,19 +13,22 @@ export function makeServer(env = process.env, fetcher = fetch) {
   const model = env.AI_MODEL || 'openai/gpt-oss-120b'
   const stt = env.AI_STT_MODEL || 'whisper-large-v3-turbo'
   const origins = (env.ALLOWED_ORIGINS || 'https://creatorx-ai-9ssa.onrender.com').split(',').map(s => s.trim())
-  const perMinute = Number(env.LIMIT_PER_MINUTE) || 6, perDay = Number(env.LIMIT_PER_DAY) || 40, allDay = Number(env.LIMIT_ALL_DAY) || 95
-  const hits = new Map(); let day = '', total = 0
+  const tts = env.AI_TTS_MODEL || 'canopylabs/orpheus-v1-english'
+  const cfAccount = (env.CF_ACCOUNT_ID || '').trim(), cfToken = (env.CF_API_TOKEN || '').trim()
+  const perMinute = Number(env.LIMIT_PER_MINUTE) || 10, perDay = Number(env.LIMIT_PER_DAY) || 40, allDay = Number(env.LIMIT_ALL_DAY) || 95
+  const hits = new Map(), totals = new Map(); let day = ''
 
   /** Returns a message when the caller is over a limit. */
-  function limited(ip) {
+  function limited(ip, kind) {
     const now = Date.now(), today = new Date(now).toISOString().slice(0, 10)
-    if (today !== day) { day = today; total = 0; hits.clear() }
-    const h = hits.get(ip) || { count: 0, recent: [] }
+    if (today !== day) { day = today; totals.clear(); hits.clear() }
+    const id = `${kind} ${ip}`, total = totals.get(kind) || 0
+    const h = hits.get(id) || { count: 0, recent: [] }
     h.recent = h.recent.filter(t => now - t < 60_000)
     if (total >= allDay) return 'The free AI allowance for today is used up. Try again tomorrow.'
     if (h.count >= perDay) return 'You’ve reached today’s AI limit. Try again tomorrow.'
     if (h.recent.length >= perMinute) return 'Too many requests. Wait a minute and try again.'
-    h.count++; h.recent.push(now); hits.set(ip, h); total++
+    h.count++; h.recent.push(now); hits.set(id, h); totals.set(kind, total + 1)
   }
 
   async function body(req, max) {
@@ -44,7 +48,8 @@ export function makeServer(env = process.env, fetcher = fetch) {
     let res
     try { res = await fetcher(base + path, { ...init, headers: { authorization: `Bearer ${key}`, ...init.headers }, signal: AbortSignal.timeout(90_000) }) }
     catch { throw new Fail(502, 'The AI service didn’t answer. Try again.') }
-    if (res.ok) return res.json()
+    if (res.ok) return init.binary ? Buffer.from(await res.arrayBuffer()) : res.json()
+    if (res.status === 400 && /terms/i.test(await res.text().catch(() => ''))) throw new Fail(502, 'The site owner must first accept this AI model’s terms in the Groq console.')
     console.error('provider status', res.status)
     if (res.status === 429) throw new Fail(429, 'The free AI allowance is busy or used up. Try again later.')
     if (res.status === 401 || res.status === 403) throw new Fail(502, 'The AI key was rejected. The site owner needs to check it.')
@@ -66,12 +71,39 @@ export function makeServer(env = process.env, fetcher = fetch) {
   }
 
   const routes = {
+    async '/speak'(req) {
+      const { text, voice } = await json(req)
+      if (typeof text !== 'string' || !text.trim() || text.length > 200) throw new Fail(400, 'Each voice part must be 1 to 200 characters.')
+      const audio = await provider('/audio/speech', {
+        binary: true, method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: tts, input: text, voice: VOICES.includes(voice) ? voice : VOICES[0], response_format: 'wav' }),
+      })
+      return { audio: audio.toString('base64') }
+    },
+    async '/image'(req) {
+      if (!cfToken || !cfAccount) throw new Fail(503, 'AI images aren’t switched on yet.')
+      const { prompt } = await json(req)
+      if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw new Fail(400, 'Describe the picture in up to 1000 characters.')
+      let res
+      try {
+        res = await fetcher(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfAccount)}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+          method: 'POST', headers: { authorization: `Bearer ${cfToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt, steps: 4 }), signal: AbortSignal.timeout(90_000),
+        })
+      } catch { throw new Fail(502, 'The image service didn’t answer. Try again.') }
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.result?.image) {
+        console.error('image status', res.status)
+        throw new Fail(res.status === 429 ? 429 : 502, res.status === 429 ? 'Today’s free image allowance is used up.' : 'The image couldn’t be made. Try different words.')
+      }
+      return { image: data.result.image }
+    },
     async '/chat'(req) {
-      const { messages, agent, today } = await json(req)
+      const { messages, agent, today, page } = await json(req)
       const ok = Array.isArray(messages) && messages.length > 0 && messages.length <= 24
         && messages.every(m => m && ['user', 'assistant', 'tool'].includes(m.role) && typeof (m.content ?? '') === 'string')
       if (!ok || messages[0].role !== 'user') throw new Fail(400, 'Bad request.')
-      return { message: await complete([{ role: 'system', content: systemPrompt(agent, today) }, ...messages], TOOLS) }
+      return { message: await complete([{ role: 'system', content: systemPrompt(agent, today, page) }, ...messages], TOOLS) }
     },
     async '/write'(req) {
       const input = await json(req)
@@ -104,13 +136,13 @@ export function makeServer(env = process.env, fetcher = fetch) {
         res.writeHead(allowed ? 204 : 403, allowed ? { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET,POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400', vary: 'Origin' } : {})
         return res.end()
       }
-      if (req.method === 'GET' && (path === '/health' || path === '/')) return send(200, { ok: true, ai: !!key })
+      if (req.method === 'GET' && (path === '/health' || path === '/')) return send(200, { ok: true, ai: !!key, voice: !!key, image: !!(cfToken && cfAccount) })
       const route = req.method === 'POST' && Object.hasOwn(routes, path) && routes[path]
       if (!route) throw new Fail(404, 'Not found.')
       if (!allowed) throw new Fail(403, 'This server only answers the CREATORX AI website.')
-      if (!key) throw new Fail(503, 'AI isn’t switched on yet.')
+      if (!key && path !== '/image') throw new Fail(503, 'AI isn’t switched on yet.')
       // Render puts the visitor's address first. A forged header can dodge the per-person limit, not the daily total.
-      const over = limited(String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim())
+      const over = limited(String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim(), path)
       if (over) throw new Fail(429, over)
       send(200, await route(req))
     } catch (e) {

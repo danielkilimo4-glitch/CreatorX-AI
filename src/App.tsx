@@ -17,6 +17,7 @@ const Social = lazy(() => import('./pages/Social'))
 const Marketing = lazy(() => import('./pages/Marketing'))
 import SettingsPage from './pages/Settings'
 import Privacy from './pages/Privacy'
+import LibraryPage from './pages/Library'
 import Daniel, { Chat } from './Daniel'
 
 /** A screen can fail to load when the site has just been updated or the connection drops. */
@@ -85,6 +86,7 @@ export default function App() {
     : path === '/marketing' ? <Marketing />
     : path === '/dashboard' ? <Dashboard name={settings.displayName} />
     : path === '/agent' ? <div className="flex h-[calc(100dvh-11rem)] min-h-[26rem] flex-col"><Heading title="AI Agent" sub="Daniel plans and drafts. You approve before anything is saved." /><Chat /></div>
+    : path === '/library' ? <LibraryPage />
     : path === '/privacy' ? <Privacy />
     : path === '/settings' ? <SettingsPage settings={settings} onChange={setSettings} />
     : module?.phase ? <Planned m={module} />
@@ -92,7 +94,7 @@ export default function App() {
 
   if (path === '/') return <div className={settings.calm ? 'calm' : ''}><Home /><Daniel raised={false} /></div>
 
-  const tabs = ['/dashboard', '/video', '/projects'].map(p => MODULES.find(m => m.path === p)!)
+  const tabs = ['/dashboard', '/projects', '/library'].map(p => MODULES.find(m => m.path === p)!)
   return (
     <div className={settings.calm ? 'calm' : ''}>
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col gap-0.5 overflow-y-auto border-r border-white/10 bg-ink/80 p-3 lg:flex">

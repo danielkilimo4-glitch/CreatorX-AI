@@ -1,4 +1,5 @@
 /** Talks to our own AI server. The AI key lives there, never in this app. */
+import { joinWav } from './voice'
 declare const __AI_URL__: string
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -19,13 +20,14 @@ async function request<T>(path: string, init: RequestInit, timeout = 100_000): P
 }
 const post = <T>(path: string, body: unknown, signal?: AbortSignal) => request<T>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal })
 
-let status: Promise<AiStatus> | undefined
+let health: Promise<{ ai: boolean; image?: boolean }> | undefined
 /** The free server sleeps when idle, so the first check can take about a minute. */
-export function aiStatus() {
-  status ??= request<{ ai: boolean }>('/health', {}, 80_000)
-    .then(d => (d.ai ? 'ready' : 'off') as AiStatus, () => { status = undefined; return 'offline' as AiStatus })
-  return status
+function check() {
+  health ??= request<{ ai: boolean; image?: boolean }>('/health', {}, 80_000).catch(e => { health = undefined; throw e })
+  return health
 }
+export const aiStatus = () => check().then(d => (d.ai ? 'ready' : 'off') as AiStatus, () => 'offline' as AiStatus)
+export const imageReady = () => check().then(d => !!d.image, () => false)
 
 /** The last few turns, always starting with something the user said. */
 export function recent(messages: Message[], max = 14) {
@@ -35,7 +37,20 @@ export function recent(messages: Message[], max = 14) {
   return messages.slice(Math.max(0, from)).slice(0, 24)
 }
 
-export const chat = (messages: Message[], agent: string, today: string) => post<{ message: Message }>('/chat', { messages: recent(messages), agent, today }).then(d => d.message)
+export const chat = (messages: Message[], agent: string, today: string, page: string) => post<{ message: Message }>('/chat', { messages: recent(messages), agent, today, page }).then(d => d.message)
 export const write = (input: Record<string, string>) => post<{ text: string }>('/write', input).then(d => d.text)
 export const transcribe = (audio: Blob, language: string, signal?: AbortSignal) =>
   request<{ segments: { start: number; end: number; text: string }[] }>(`/transcribe?language=${language}`, { method: 'POST', headers: { 'content-type': 'audio/mpeg' }, body: audio, signal }, 150_000).then(d => d.segments)
+
+const bytes = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+export const picture = (prompt: string) => post<{ image: string }>('/image', { prompt }).then(d => new Blob([bytes(d.image)], { type: 'image/jpeg' }))
+
+/** One short part at a time; progress is reported so long scripts don't look stuck. */
+export async function speak(parts: string[], voice: string, progress: (done: number) => void) {
+  const wavs: Uint8Array[] = []
+  for (const text of parts) {
+    progress(wavs.length)
+    wavs.push(bytes((await post<{ audio: string }>('/speak', { text, voice })).audio))
+  }
+  return new Blob([joinWav(wavs)], { type: 'audio/wav' })
+}

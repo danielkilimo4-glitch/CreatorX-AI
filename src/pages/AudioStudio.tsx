@@ -5,6 +5,7 @@ import { Engine } from '../lib/video/engine'
 import { load } from '../lib/video/render'
 import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../studio'
 import { ErrorNote, message } from '../ui'
+import { Recorder, Voiceover } from './Voice'
 
 function Player({ file }: { file: FileMeta }) {
   const [url, setUrl] = useState('')
@@ -93,9 +94,17 @@ function Editor({ project, files, refresh }: StudioProps) {
           : <button type="button" className="btn btn-primary w-full" disabled={!parts.length || parts.some(p => p.end - p.start < 0.1)} onClick={run}>Export audio</button>}
         <ErrorNote text={error || saveError} />
         {out && <Output {...out} project={project} refresh={refresh} />}
-        <p className="mt-2 text-xs text-slate-500">Parts are joined in order. Voiceover and transcription need a speech provider and aren’t connected.</p>
+        <p className="mt-2 text-xs text-slate-500">Parts are joined in order. For subtitles from speech, use Video Studio.</p>
       </section>
     </div>
   )
 }
-export default () => <Studio title="Audio Studio" sub="Trim, join, clean up and convert." type="audio">{p => <Editor {...p} />}</Studio>
+const TABS = ['AI voiceover', 'Record', 'Edit audio'] as const
+function Tabs(p: StudioProps) {
+  const [tab, setTab] = useState<typeof TABS[number]>('AI voiceover')
+  return <>
+    <div className="mb-4 grid grid-cols-3 gap-2">{TABS.map(t => <button key={t} type="button" aria-pressed={tab === t} className={`btn !px-2 ${tab === t ? 'btn-primary' : ''}`} onClick={() => setTab(t)}>{t}</button>)}</div>
+    {tab === 'AI voiceover' ? <Voiceover {...p} /> : tab === 'Record' ? <Recorder {...p} /> : <Editor {...p} />}
+  </>
+}
+export default () => <Studio title="Voice Studio" sub="Voiceovers, recording and audio editing." type="audio">{p => <Tabs {...p} />}</Studio>

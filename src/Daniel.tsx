@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MessageCircle, Send, X } from 'lucide-react'
+import { Copy, MessageCircle, RotateCcw, Send, X } from 'lucide-react'
 import { aiStatus, chat, type AiStatus, type Message } from './lib/ai'
 import { basicReply, toAction, type Action } from './lib/daniel'
 import { today } from './lib/business'
@@ -9,7 +9,7 @@ interface Shown { from: 'me' | 'daniel'; text: string; links?: { label: string; 
 interface Saved { shown: Shown[]; history: Message[]; agent: string }
 const KEY = 'creatorx.daniel'
 const AGENTS = ['general', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'research', 'productivity']
-const IDEAS = ['Plan 5 TikTok posts for my business', 'Draft an invoice', 'Make me a to-do list for a product launch', 'How do I add subtitles to a video?']
+const IDEAS = ['Make me a poster for a weekend sale', 'Plan 5 TikTok posts for my business', 'Draft an invoice', 'Make me a to-do list for a product launch', 'How do I add subtitles to a video?']
 
 function restore(): Saved {
   try {
@@ -50,7 +50,7 @@ export function Chat({ onNavigate }: { onNavigate?: () => void }) {
 
   /** Asks the model, runs harmless tools, and queues anything that saves data for approval. */
   async function step(rounds = 0) {
-    const reply = await chat(current.current.history, current.current.agent, today())
+    const reply = await chat(current.current.history, current.current.agent, today(), location.hash.slice(1) || '/')
     remember(reply)
     if (reply.content) say({ from: 'daniel', text: reply.content })
     const waiting: Action[] = []
@@ -117,6 +117,7 @@ export function Chat({ onNavigate }: { onNavigate?: () => void }) {
         </>}
         {state.shown.map((s, i) => <div key={i} className={`w-fit max-w-[88%] rounded-2xl px-3 py-2 break-words whitespace-pre-wrap ${s.from === 'me' ? 'ml-auto bg-violet-600' : 'bg-white/10'}`}>
           {s.text}
+          {s.from === 'daniel' && s.text.length > 80 && <button type="button" className="mt-2 flex min-h-11 cursor-pointer items-center gap-1 text-xs text-slate-300" onClick={() => void navigator.clipboard.writeText(s.text).catch(() => setError('Copying was blocked.'))}><Copy size={14} />Copy</button>}
           {s.links?.map(l => <a key={l.href} href={l.href} onClick={onNavigate} className="btn mt-2 flex capitalize">{l.label}</a>)}
         </div>)}
         {pending.map(a => <div key={a.call.id} className="card border-violet-500/60">
@@ -129,6 +130,10 @@ export function Chat({ onNavigate }: { onNavigate?: () => void }) {
         </div>)}
         {busy && <p className="text-violet-300">Daniel is thinking…</p>}
         <ErrorNote text={error} />
+        {error && !busy && status === 'ready' && state.history.at(-1)?.role !== 'assistant' && <button type="button" className="btn" onClick={async () => {
+          setError(''); setBusy(true)
+          try { await step() } catch (e) { setError(message(e)) } finally { setBusy(false) }
+        }}><RotateCcw size={16} />Try again</button>}
         <div ref={end} />
       </div>
       <form className="mt-2 flex gap-2" onSubmit={e => { e.preventDefault(); void send(input) }}>

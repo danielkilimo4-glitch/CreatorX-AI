@@ -1,12 +1,12 @@
 /** What Daniel is allowed to do in the app, and the no-AI fallback. */
-import { createProject, saveData, uid, type ProjectType } from './db'
+import { createProject, listProjects, saveData, uid, type ProjectType } from './db'
 import { PLATFORMS, money, today, totals, type Invoice, type Post } from './business'
 import { loadSettings } from './settings'
 import { matchTools } from './intent'
 import { MODULES } from './modules'
 import type { ToolCall } from './ai'
 
-const PAGES = ['dashboard', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'documents', 'projects', 'settings']
+const PAGES = ['dashboard', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'documents', 'projects', 'library', 'settings']
 const TYPES: ProjectType[] = ['video', 'image', 'audio', 'writing', 'social', 'marketing', 'general']
 
 export interface Action { call: ToolCall; title: string; detail: string; needsApproval: boolean; run: () => Promise<{ result: string; link?: string }> }
@@ -21,6 +21,8 @@ async function save(name: string, type: ProjectType, key?: string, value?: unkno
   if (key) await saveData(p.id, key, value)
   // Studios open the last project of their type, so point them at this one.
   try { localStorage.setItem(`creatorx.last.${type}`, p.id) } catch { /* storage blocked */ }
+  // A studio that is already on screen should show it too.
+  window.dispatchEvent(new CustomEvent('creatorx:saved', { detail: { id: p.id, type } }))
   return p
 }
 
@@ -34,6 +36,24 @@ export function toAction(call: ToolCall): Action | string {
       const page = text(a.page)
       if (!PAGES.includes(page)) return 'There is no such page.'
       return make(`Open ${page}`, '', async () => ({ result: `Offered a link to ${page}.`, link: `#/${page}` }), false)
+    }
+    case 'find_work': {
+      const query = text(a.query, 80).toLowerCase()
+      return make('Share your project names with Daniel', 'The names and types of up to 15 projects will be sent to the AI.', async () => {
+        const found = (await listProjects()).filter(p => p.name.toLowerCase().includes(query)).slice(0, 15)
+        return { result: found.length ? found.map(p => `${p.name} (${p.type})`).join('; ') : 'No matching projects.', link: '#/projects' }
+      })
+    }
+    case 'create_poster': {
+      const headline = text(a.headline, 120), subline = text(a.subline, 200)
+      if (!headline) return 'A headline is required.'
+      const hex = (v: unknown, or: string) => (/^#[0-9a-f]{6}$/i.test(text(v)) ? text(v) : or)
+      const size = ['Square post 1:1', 'Portrait 4:5', 'Story or poster 9:16', 'YouTube thumbnail'].find(s => s === a.size) ?? 'Square post 1:1'
+      const design = { imageId: '', size, fit: 'fill', x: 0.5, y: 0.5, rotate: 0, brightness: 100, contrast: 100, saturate: 100, gray: false, bg: hex(a.background, '#4c1d95'), headline, subline, color: hex(a.color, '#ffffff'), textSize: 8, textY: 0.5 }
+      return make('Design a poster', [headline, subline, size].filter(Boolean).join('\n'), async () => {
+        await save(headline, 'image', 'image', design)
+        return { result: 'Poster saved. Open Image Studio to add a photo and download it.', link: '#/image' }
+      })
     }
     case 'create_project': {
       const name = text(a.name, 80), type = TYPES.find(t => t === a.type)

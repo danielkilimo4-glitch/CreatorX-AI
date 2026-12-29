@@ -8,6 +8,7 @@ export default function Projects({ creating }: { creating: boolean }) {
   const [projects, setProjects] = useState<Project[]>()
   const [query, setQuery] = useState('')
   const [name, setName] = useState('')
+  const [only, setOnly] = useState('')
   const [type, setType] = useState<ProjectType>('general')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,17 +21,18 @@ export default function Projects({ creating }: { creating: boolean }) {
     catch (err) { setError(message(err)) }
     finally { setBusy(false) }
   }
-  const shown = projects?.filter(p => p.name.toLowerCase().includes(query.toLowerCase()))
+  const shown = projects?.filter(p => p.name.toLowerCase().includes(query.toLowerCase()) && (!only || p.type === only))
   return (
     <>
       <Heading title="Projects" sub="Your files and drafts, saved on this device." />
       <div className="mb-4 flex flex-col gap-2 sm:flex-row">
         <input className="field" type="search" placeholder="Search projects" aria-label="Search projects" value={query} onChange={e => setQuery(e.target.value)} />
+        <select className="field capitalize sm:!w-40" aria-label="Filter by type" value={only} onChange={e => setOnly(e.target.value)}><option value="">All types</option>{TYPES.map(t => <option key={t}>{t}</option>)}</select>
         <a href="#/projects/new" className="btn btn-primary shrink-0">New project</a>
       </div>
       {!creating && <ErrorNote text={error} />}
       {!projects && !error && <p role="status" className="text-slate-400">Loading…</p>}
-      {shown?.length === 0 && <p className="card text-slate-400">{query ? 'No projects match your search.' : 'No projects yet.'}</p>}
+      {shown?.length === 0 && <p className="card text-slate-400">{query || only ? 'No projects match your search.' : 'No projects yet.'}</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown?.map(p =>
           <a key={p.id} href={`#/projects/${p.id}`} className="card transition hover:border-violet-500/50">

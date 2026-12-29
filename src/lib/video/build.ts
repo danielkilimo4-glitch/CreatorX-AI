@@ -7,12 +7,24 @@ export interface EditDoc {
   quality: 480 | 720 | 1080; speed: number; fade: boolean; volume: number
   title: string; titlePos: 'top' | 'middle' | 'bottom'; subtitles: Cue[]
   musicId: string; musicVolume: number; musicRights: boolean
+  look: Look; mirror: boolean; subSize: number
 }
+/** Colour looks: the FFmpeg filter used on export and a close CSS match for the preview. */
+export const LOOKS = {
+  none: { label: 'Original', ffmpeg: '', css: 'none' },
+  bright: { label: 'Bright', ffmpeg: 'eq=brightness=0.06:contrast=1.05', css: 'brightness(1.12) contrast(1.05)' },
+  vivid: { label: 'Vivid', ffmpeg: 'eq=saturation=1.35:contrast=1.08', css: 'saturate(1.35) contrast(1.08)' },
+  warm: { label: 'Warm', ffmpeg: 'colorbalance=rs=0.08:bs=-0.08:rm=0.05:bm=-0.05', css: 'sepia(0.25) saturate(1.15)' },
+  cinema: { label: 'Cinema', ffmpeg: 'eq=contrast=1.12:saturation=0.85,colorbalance=rs=-0.04:bs=0.05', css: 'contrast(1.12) saturate(0.85)' },
+  mono: { label: 'Black and white', ffmpeg: 'hue=s=0', css: 'grayscale(1)' },
+}
+export type Look = keyof typeof LOOKS
 export interface Info { duration: number; width: number; height: number; hasAudio: boolean }
 
 export const emptyDoc = (): EditDoc => ({
   segments: [], ratio: '9:16', fit: 'fill', focusX: 0.5, focusY: 0.5, quality: 720, speed: 1, fade: false, volume: 1,
   title: '', titlePos: 'top', subtitles: [], musicId: '', musicVolume: 0.3, musicRights: false,
+  look: 'none', mirror: false, subSize: 0.055,
 })
 
 export const segmentLength = (s: Segment, speed: number) => Math.max(0, s.end - s.start) / speed
@@ -52,7 +64,7 @@ export function segmentArgs(o: { doc: EditDoc; seg: Segment; input: string; info
   const frame = doc.fit === 'fill'
     ? `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${W}:${H}:(iw-ow)*${doc.focusX}:(ih-oh)*${doc.focusY}`
     : `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black`
-  const v = [frame, 'setsar=1', `setpts=(PTS-STARTPTS)/${doc.speed}`, 'fps=30']
+  const v = [frame, ...(doc.mirror ? ['hflip'] : []), ...(LOOKS[doc.look]?.ffmpeg ? [LOOKS[doc.look].ffmpeg] : []), 'setsar=1', `setpts=(PTS-STARTPTS)/${doc.speed}`, 'fps=30']
   const fadeIn = doc.fade && index > 0, fadeOut = doc.fade && index < count - 1
   const fd = Math.min(0.3, len / 2)
   const graph = [`[0:v]${v.join(',')}[v0]`]

@@ -14,7 +14,7 @@ try:
         b=p.chromium.launch()
         for label, opts in [('phone', p.devices['Pixel 5']), ('desktop', {'viewport':{'width':1366,'height':850}})]:
             ctx=b.new_context(**opts, accept_downloads=True); ctx.set_default_timeout(20000); pg=ctx.new_page()
-            pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: m.type=='error' and errors.append(m.text))
+            pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: m.type=='error' and 'ERR_TUNNEL' not in m.text and errors.append(m.text))
             def fits(): assert pg.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'overflow {label} {pg.url}'
             def go(path): pg.goto(URL+'#/'+path); 
             def new(path): go(path); pg.get_by_role('button', name='New', exact=True).click()
@@ -31,7 +31,7 @@ try:
                 s=probe(grab('i.'+fmt))['streams'][0]; assert (s['codec_name'],s['width'],s['height'])==(codec,1280,720), s
             print('PASS image', label, flush=True)
 
-            new('audio'); pg.get_by_label('Upload audio').set_input_files([str(tmp/'a.mp3'), str(tmp/'b.wav')])
+            new('audio'); pg.get_by_role('button', name='Edit audio').click(); pg.get_by_label('Upload audio').set_input_files([str(tmp/'a.mp3'), str(tmp/'b.wav')])
             expect(pg.get_by_label('Part 2 end')).to_be_visible(timeout=60000)
             pg.get_by_label('Part 1 end').fill('1'); pg.get_by_label('Reduce background noise').check(); fits()
             for fmt, codec in [('mp3','mp3'),('wav','pcm_s16le'),('m4a','aac')]:
@@ -62,7 +62,7 @@ try:
             pg.get_by_label('Post 1 caption').fill('Karibu'); 
             with pg.expect_download() as d: pg.get_by_role('button', name='Export CSV').click()
             assert 'Karibu' in pathlib.Path(d.value.path()).read_text(); fits(); print('PASS marketing + social', label, flush=True)
-            go('dashboard'); expect(pg.get_by_role('heading', name='All tools')).to_be_visible(); fits()
+            go('dashboard'); expect(pg.get_by_role('heading', name='Create', exact=True)).to_be_visible(); fits()
             pg.get_by_label('What do you want to make?').fill('a poster'); pg.get_by_role('link', name='Open Image Studio').click()
             expect(pg.get_by_role('heading', name='Image Studio')).to_be_visible()
             new('documents'); pg.get_by_role('button', name='Tasks').click()

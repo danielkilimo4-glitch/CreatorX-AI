@@ -7,13 +7,18 @@ tmp = pathlib.Path(tempfile.mkdtemp())
 subprocess.run(['ffmpeg','-loglevel','error','-y','-f','lavfi','-i','color=blue:size=360x640:rate=24:d=4','-f','lavfi','-i','sine=f=440:d=4','-c:v','libvpx','-c:a','libvorbis','-shortest',str(tmp/'a.webm')], check=True)
 (tmp/'fake.mjs').write_text('''
 import { makeServer } from '%s'
+const wav = () => { const b = Buffer.alloc(44 + 8000); b.write('RIFF', 0); b.writeUInt32LE(36 + 8000, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(8000, 40); return b }
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 const fake = async (url, init) => {
+  if (url.endsWith('/audio/speech')) return new Response(wav())
+  if (url.includes('cloudflare')) return Response.json({ result: { image: png } })
   if (url.endsWith('/audio/transcriptions')) return Response.json({ segments: [{ start: 0.5, end: 2, text: 'Karibu Nairobi' }] })
   const m = JSON.parse(init.body).messages, last = m.at(-1)
+  if (last.role === 'user' && /poster/i.test(last.content)) return Response.json({ choices: [{ message: { content: '', tool_calls: [{ id: 'p1', type: 'function', function: { name: 'create_poster', arguments: JSON.stringify({ headline: 'Weekend Sale' }) } }] } }] })
   if (last.role === 'user' && /invoice/i.test(last.content)) return Response.json({ choices: [{ message: { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'create_invoice', arguments: JSON.stringify({ kind: 'Invoice', client: 'Amina', items: [{ description: 'Logo', qty: 1, price: 5000 }] }) } }] } }] })
   return Response.json({ choices: [{ message: { content: 'Fake reply' } }] })
 }
-makeServer({ AI_API_KEY: 'test', ALLOWED_ORIGINS: 'http://localhost:4176', LIMIT_PER_MINUTE: '50' }, fake).listen(8787)
+makeServer({ AI_API_KEY: 'test', CF_ACCOUNT_ID: 'a', CF_API_TOKEN: 't', ALLOWED_ORIGINS: 'http://localhost:4176', LIMIT_PER_MINUTE: '50' }, fake).listen(8787)
 ''' % pathlib.Path('server/index.mjs').resolve().as_uri())
 web = subprocess.Popen(['npx','vite','preview','--port','4176','--strictPort'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 api = None
@@ -22,9 +27,9 @@ errors = []
 URL = 'http://localhost:4176/'
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'])
         def page():
-            ctx = browser.new_context(**p.devices['Pixel 5']); ctx.set_default_timeout(30000)
+            ctx = browser.new_context(**p.devices['Pixel 5'], permissions=['microphone'], accept_downloads=True); ctx.set_default_timeout(30000)
             pg = ctx.new_page(); pg.on('pageerror', lambda e: errors.append(str(e))); return ctx, pg
         def fits(pg): assert pg.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'sideways scroll'
         # server down: honest basic mode
@@ -53,6 +58,27 @@ try:
         go = pg.get_by_role('button', name='Make subtitles'); expect(go).to_be_disabled()
         pg.get_by_label('Send the sound of these clips').check(); go.click()
         expect(pg.get_by_label('Subtitle 1 text')).to_have_value('Karibu Nairobi', timeout=120000); fits(pg); print('PASS auto subtitles', flush=True)
+        pg.goto(URL + '#/audio'); pg.get_by_role('button', name='New', exact=True).click()
+        pg.get_by_label('Script').fill('Karibu to our shop. This week only.')
+        pg.get_by_role('button', name='Make AI voiceover').click()
+        expect(pg.get_by_label('Voiceover', exact=True)).to_be_visible(); pg.get_by_role('button', name='Save to project').click()
+        expect(pg.get_by_text('Saved to the project.')).to_be_visible(); fits(pg); print('PASS voiceover', flush=True)
+        pg.get_by_role('button', name='Record', exact=True).click(); pg.get_by_role('button', name='Start recording').click()
+        pg.wait_for_timeout(1500); pg.get_by_role('button', name='Stop and save').click()
+        expect(pg.get_by_text('to this project.')).to_be_visible(); print('PASS record', flush=True)
+        pg.goto(URL + '#/image'); pg.get_by_role('button', name='New', exact=True).click()
+        pg.get_by_label('Describe the picture').fill('mandazi'); pg.get_by_role('button', name='Generate picture').click()
+        expect(pg.get_by_role('button', name='Auto enhance')).to_be_enabled(); pg.get_by_role('button', name='Auto enhance').click()
+        expect(pg.get_by_role('button', name='Sharpen: on')).to_be_visible(); fits(pg); print('PASS AI picture + enhance', flush=True)
+        pg.goto(URL + '#/library'); expect(pg.get_by_role('button', name=re.compile('^Download')).first).to_be_visible()
+        pg.get_by_role('button', name='Images', exact=True).click(); expect(pg.get_by_role('button', name='Download mandazi.jpg')).to_be_visible()
+        with pg.expect_download(): pg.get_by_role('button', name='Download mandazi.jpg').click()
+        pg.get_by_role('button', name='Preview mandazi.jpg').click(); expect(pg.get_by_role('dialog').get_by_role('img')).to_be_visible()
+        fits(pg); print('PASS library', flush=True)
+        pg.goto(URL + '#/dashboard'); pg.get_by_role('button', name='Chat with Daniel').click(); say('make a poster')
+        pg.get_by_role('button', name='Approve').click(); expect(pg.get_by_text('Poster saved.')).to_be_visible(); pg.get_by_role('link', name='Open it').last.click()
+        expect(pg.get_by_label('Headline')).to_have_value('Weekend Sale'); fits(pg); print('PASS Daniel poster', flush=True)
+        pg.goto(URL + '#/dashboard'); expect(pg.get_by_text('Saved work')).to_be_visible(); pg.screenshot(path='docs/dash.png', full_page=True); fits(pg)
         browser.close()
 finally:
     web.terminate()

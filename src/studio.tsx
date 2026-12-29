@@ -28,6 +28,15 @@ export function Studio({ title, sub, type, children }: { title: string; sub: str
     }).catch(e => setError(message(e)))
   }, [open, key])
 
+  useEffect(() => {
+    const saved = (e: Event) => {
+      const { id, type: made } = (e as CustomEvent<{ id: string; type: ProjectType }>).detail
+      if (made === type) listProjects().then(all => { setProjects(all); return open(id) }).catch(err => setError(message(err)))
+    }
+    window.addEventListener('creatorx:saved', saved)
+    return () => window.removeEventListener('creatorx:saved', saved)
+  }, [open, type])
+
   async function create() {
     try {
       const p = await createProject(`${title} ${new Date().toLocaleDateString('en-KE')}`, type)

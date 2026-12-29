@@ -95,3 +95,6 @@ No account, no server, no tracking. Data stays in the browser and is not encrypt
 The site talks to a small server in `server/` which holds the AI key. Deploy it as a Node web service (root directory `server`, start `node index.mjs`) and set `AI_API_KEY` in the host's environment settings. Never put the key in this repository.
 Optional: `AI_BASE_URL`, `AI_MODEL`, `AI_STT_MODEL` (defaults are Groq), `ALLOWED_ORIGINS`, `LIMIT_PER_MINUTE`, `LIMIT_PER_DAY`, `LIMIT_ALL_DAY`. The site finds the server through `VITE_AI_URL` at build time.
 Without a key, Daniel runs in a basic rule-based mode and says so. Accounts and cloud saving are not built.
+
+## Voice and image AI
+Voiceovers use the same `AI_API_KEY` (Groq Orpheus, English; accept the model terms once in the Groq console). AI pictures are optional: set `CF_ACCOUNT_ID` and `CF_API_TOKEN` (Cloudflare Workers AI) on the server.

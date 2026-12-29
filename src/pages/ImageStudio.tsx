@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { addFile, readFile } from '../lib/db'
 import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../studio'
 import { ErrorNote, message } from '../ui'
+import { autoLevels, sharpen } from '../lib/enhance'
+import { imageReady, picture } from '../lib/ai'
 
 const SIZES = { Original: [0, 0], 'Square post 1:1': [1080, 1080], 'Portrait 4:5': [1080, 1350], 'Story or poster 9:16': [1080, 1920], 'YouTube thumbnail': [1280, 720] } as const
-interface Design { imageId: string; size: keyof typeof SIZES; fit: 'fill' | 'fit'; x: number; y: number; rotate: number; brightness: number; contrast: number; saturate: number; gray: boolean; bg: string; headline: string; subline: string; color: string; textSize: number; textY: number }
+interface Design { imageId: string; size: keyof typeof SIZES; fit: 'fill' | 'fit'; x: number; y: number; rotate: number; brightness: number; contrast: number; saturate: number; gray: boolean; sharp?: boolean; warm?: number; bg: string; headline: string; subline: string; color: string; textSize: number; textY: number }
 const start = (): Design => ({ imageId: '', size: 'Square post 1:1', fit: 'fill', x: 0.5, y: 0.5, rotate: 0, brightness: 100, contrast: 100, saturate: 100, gray: false, bg: '#4c1d95', headline: '', subline: '', color: '#ffffff', textSize: 8, textY: 0.5 })
 
 function lines(ctx: CanvasRenderingContext2D, text: string, width: number) {
@@ -28,11 +30,16 @@ function draw(canvas: HTMLCanvasElement, d: Design, img?: ImageBitmap) {
   if (img) {
     const scale = (d.fit === 'fill' ? Math.max : Math.min)(W / iw, H / ih)
     ctx.save()
-    ctx.filter = `brightness(${d.brightness}%) contrast(${d.contrast}%) saturate(${d.saturate}%) grayscale(${d.gray ? 1 : 0})`
+    ctx.filter = `brightness(${d.brightness}%) contrast(${d.contrast}%) saturate(${d.saturate}%) grayscale(${d.gray ? 1 : 0}) sepia(${d.warm ?? 0}%)`
     ctx.translate((W - iw * scale) * d.x + iw * scale / 2, (H - ih * scale) * d.y + ih * scale / 2)
     ctx.rotate(d.rotate * Math.PI / 180)
     ctx.drawImage(img, -img.width * scale / 2, -img.height * scale / 2, img.width * scale, img.height * scale)
     ctx.restore()
+    if (d.sharp) {
+      const pixels = ctx.getImageData(0, 0, W, H)
+      pixels.data.set(sharpen(pixels.data, W, H))
+      ctx.putImageData(pixels, 0, 0)
+    }
   }
   const size = Math.min(W, H) * d.textSize / 100
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = d.color
@@ -65,12 +72,48 @@ function Editor({ project, files, refresh }: StudioProps) {
   }, [file?.id])
   useEffect(() => { if (canvas.current) draw(canvas.current, d, img); setOut(undefined) }, [d, img])
   const set = (p: Partial<Design>) => setD(v => ({ ...v, ...p }))
+  const [prompt, setPrompt] = useState('')
+  const [making, setMaking] = useState(false)
+  const [canMake, setCanMake] = useState<boolean>()
+  useEffect(() => { let live = true; imageReady().then(v => live && setCanMake(v)); return () => { live = false } }, [])
+  const auto = () => {
+    if (!img) return
+    const small = document.createElement('canvas'), k = Math.min(1, 200 / Math.max(img.width, img.height))
+    small.width = Math.max(1, Math.round(img.width * k)); small.height = Math.max(1, Math.round(img.height * k))
+    const ctx = small.getContext('2d')!
+    ctx.drawImage(img, 0, 0, small.width, small.height)
+    set({ ...autoLevels(ctx.getImageData(0, 0, small.width, small.height).data), saturate: 110, sharp: true })
+  }
+  const look = (p: Partial<Design>) => set({ brightness: 100, contrast: 100, saturate: 100, warm: 0, gray: false, sharp: false, ...p })
+  async function generate() {
+    setMaking(true); setError('')
+    try {
+      const blob = await picture(prompt.trim())
+      const meta = await addFile(project.id, new File([blob], `${fileStem(prompt.slice(0, 40))}.jpg`, { type: 'image/jpeg' }))
+      await refresh(); set({ imageId: meta.id })
+    } catch (e) { setError(message(e)) } finally { setMaking(false) }
+  }
   const slider = (label: string, k: 'x' | 'y' | 'brightness' | 'contrast' | 'saturate' | 'textSize' | 'textY', min: number, max: number, step: number) =>
     <label>{label}<input type="range" className="w-full accent-violet-500" min={min} max={max} step={step} value={d[k]} onChange={e => set({ [k]: Number(e.target.value) })} /></label>
 
   return (
     <div className="space-y-4">
       <canvas ref={canvas} aria-label="Image preview" className="mx-auto max-h-[55dvh] max-w-full rounded-xl" />
+      <section className="card space-y-2 text-sm">
+        <h2 className="text-base font-semibold">Generate with AI</h2>
+        <textarea className="field" rows={2} maxLength={1000} aria-label="Describe the picture" placeholder="e.g. fresh mandazi on a wooden table, warm morning light" value={prompt} onChange={e => setPrompt(e.target.value)} />
+        <button type="button" className="btn btn-primary w-full" disabled={!canMake || making || !prompt.trim()} onClick={generate}>{making ? 'Painting…' : 'Generate picture'}</button>
+        <p className="text-xs text-slate-500">{canMake === undefined ? 'Checking the AI server…' : canMake ? 'Your description is sent to the AI provider. Check the result before you use it.' : 'Not switched on yet: the site owner needs to add a free image AI key.'}</p>
+      </section>
+      <section className="card grid grid-cols-2 gap-3 text-sm">
+        <h2 className="col-span-2 text-base font-semibold">Enhance</h2>
+        <button type="button" className="btn btn-primary" disabled={!img} onClick={auto}>Auto enhance</button>
+        <button type="button" className="btn" onClick={() => look({})}>Reset</button>
+        <button type="button" className="btn" disabled={!img} onClick={() => look({ saturate: 135, contrast: 110 })}>Vivid</button>
+        <button type="button" className="btn" disabled={!img} onClick={() => look({ warm: 30, saturate: 115 })}>Warm</button>
+        <button type="button" className="btn" disabled={!img} onClick={() => look({ brightness: 110, contrast: 90, saturate: 90 })}>Soft</button>
+        <button type="button" className="btn" disabled={!img} aria-pressed={!!d.sharp} onClick={() => set({ sharp: !d.sharp })}>{d.sharp ? 'Sharpen: on' : 'Sharpen: off'}</button>
+      </section>
       <section className="card grid grid-cols-2 gap-3 text-sm">
         <label className="btn btn-primary col-span-2">Upload image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" aria-label="Upload image" onChange={async e => {
           const f = e.target.files?.[0]; e.target.value = ''
@@ -102,9 +145,9 @@ function Editor({ project, files, refresh }: StudioProps) {
         </div>
         <ErrorNote text={error || saveError} />
         {out && <Output {...out} project={project} refresh={refresh} />}
-        <p className="mt-2 text-xs text-slate-500">AI image generation and background removal need a provider and aren’t connected.</p>
+        <p className="mt-2 text-xs text-slate-500">Background removal isn’t available yet.</p>
       </section>
     </div>
   )
 }
-export default () => <Studio title="Image Studio" sub="Posts, posters and thumbnails." type="image">{p => <Editor {...p} />}</Studio>
+export default () => <Studio title="Image Studio" sub="Create, edit and enhance pictures." type="image">{p => <Editor {...p} />}</Studio>

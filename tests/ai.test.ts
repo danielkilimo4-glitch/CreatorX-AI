@@ -23,7 +23,7 @@ describe('AI server', () => {
   beforeAll(async () => { on = await start({ AI_API_KEY: 'secret', LIMIT_PER_MINUTE: '4' }); off = await start({}) })
   afterAll(() => { on.s.close(); off.s.close() })
   it('says whether AI is on, without leaking the key', async () => {
-    expect(await (await fetch(off.url + '/health')).json()).toEqual({ ok: true, ai: false })
+    expect(await (await fetch(off.url + '/health')).json()).toEqual({ ok: true, ai: false, voice: false, image: false })
     expect(await (await fetch(on.url + '/health')).text()).not.toContain('secret')
     expect((await post(off.url + '/chat', {})).status).toBe(503)
   })
@@ -37,7 +37,7 @@ describe('AI server', () => {
     expect(lastBody.messages[0].content).toContain('You are Daniel')
     const t = await fetch(on.url + '/transcribe?language=sw', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'audio/mpeg' }, body: new Uint8Array([1, 2]) })
     expect((await t.json()).segments[0].text).toBe('Habari')
-    expect((await post(on.url + '/write', { topic: 'x' })).status).toBe(200)
+    for (let i = 0; i < 4; i++) expect((await post(on.url + '/write', { topic: 'x' })).status).toBe(200)
     expect((await post(on.url + '/write', { topic: 'x' })).status).toBe(429)
   })
 })

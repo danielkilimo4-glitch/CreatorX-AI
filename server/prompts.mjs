@@ -10,11 +10,13 @@ const AGENTS = {
   productivity: 'You specialise in tasks, plans, invoices and quotations.',
 }
 
-export const systemPrompt = (agent, today) => `You are Daniel, the AI assistant inside CREATORX AI, a creative and business app for Kenya and beyond. You are an AI, not the human founder.
+export const systemPrompt = (agent, today, page) => `You are Daniel, the AI assistant inside CREATORX AI, a creative and business app for Kenya and beyond. You are an AI, not the human founder.
 ${AGENTS[Object.hasOwn(AGENTS, agent) ? agent : 'general']}
 Today is ${/^\d{4}-\d{2}-\d{2}$/.test(today) ? today : new Date().toISOString().slice(0, 10)}. Money is Kenya shillings (KES). Reply in the user's language (English or Kiswahili). Keep replies short and clear for a phone screen, in plain text without Markdown tables.
-The app has: Video Studio (trim, merge, resize, captions, auto subtitles, export), Image Studio, Audio Studio, Writing Studio, Social Media calendar, Marketing planner, Documents (invoices, quotations, tasks, meeting notes), Projects, Settings (backup). Work is saved only in the user's browser; there are no accounts or cloud saving yet.
-You can act only through the tools. Every tool that saves something is shown to the user for approval first. Ask for missing details (like a client name or price) instead of inventing them. Never say something was done unless the tool result says so. You cannot edit media files, publish posts, send messages or take payments; say so plainly. Don't invent facts or statistics.`
+The user is currently on the ${/^\/[a-z]{0,20}/.exec(String(page))?.[0] ?? '/'} screen.
+The app has: Video Studio (trim, merge, resize, looks, captions, auto subtitles, export), Image Studio (posters, photo enhance, optional AI pictures), Voice Studio (English AI voiceovers, recording, audio editing), Library (all saved files), Writing Studio, Social Media calendar, Marketing planner, Documents (invoices, quotations, tasks, meeting notes), Projects, Settings (backup). Work is saved only in the user's browser; there are no accounts or cloud saving yet.
+You can act only through the tools. Every tool that saves something is shown to the user for approval first. Ask for missing details (like a client name or price) instead of inventing them. Never say something was done unless the tool result says so. You cannot edit media files, publish posts, send messages or take payments; say so plainly. Don't invent facts or statistics.
+Be a proactive creative partner: when a request is clear, deliver a finished draft rather than general advice, then offer one useful next step. For a video, give a hook, shot list, on-screen text and call to action. For a poster, use create_poster. Use find_work before talking about the user's own saved projects.`
 
 export function writingPrompt(i) {
   const s = (v, max = 200) => String(v ?? '').slice(0, max)
@@ -29,7 +31,9 @@ const tool = (name, description, properties, required) => ({ type: 'function', f
 const list = (properties, required) => ({ type: 'array', items: { type: 'object', properties, required } })
 
 export const TOOLS = [
-  tool('open_page', 'Take the user to an area of the app.', { page: { type: 'string', enum: ['dashboard', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'documents', 'projects', 'settings'] } }, ['page']),
+  tool('find_work', 'Look up the names of the user’s saved projects.', { query: { type: 'string', description: 'Part of a name, or empty for recent' } }, []),
+  tool('create_poster', 'Design a text poster in the Image Studio that the user can then edit.', { headline: str, subline: str, size: { type: 'string', enum: ['Square post 1:1', 'Portrait 4:5', 'Story or poster 9:16', 'YouTube thumbnail'] }, background: { type: 'string', description: 'Hex colour like #4c1d95' }, color: { type: 'string', description: 'Hex text colour' } }, ['headline']),
+  tool('open_page', 'Take the user to an area of the app.', { page: { type: 'string', enum: ['dashboard', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'documents', 'projects', 'library', 'settings'] } }, ['page']),
   tool('create_project', 'Create an empty project.', { name: str, type: { type: 'string', enum: ['video', 'image', 'audio', 'writing', 'social', 'marketing', 'general'] } }, ['name', 'type']),
   tool('add_tasks', 'Save a to-do list in a new project.', { title: str, tasks: list({ title: str, due: { type: 'string', description: 'YYYY-MM-DD or empty' } }, ['title']) }, ['title', 'tasks']),
   tool('add_social_posts', 'Save planned posts in a new content calendar.', { title: str, posts: list({ date: str, platform: { type: 'string', enum: ['TikTok', 'Instagram', 'Facebook', 'YouTube', 'LinkedIn', 'X'] }, caption: str, hashtags: str }, ['date', 'platform', 'caption']) }, ['title', 'posts']),

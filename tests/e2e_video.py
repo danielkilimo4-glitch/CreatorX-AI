@@ -47,6 +47,7 @@ try:
         pg.get_by_label('Aspect ratio').select_option('1:1')
         pg.get_by_label('Speed').select_option('2')
         pg.get_by_label('Fade through black').check()
+        pg.get_by_label('Look').select_option('warm'); pg.get_by_label('Mirror the picture').check(); pg.get_by_label('Subtitle size').select_option('0.072')
         pg.get_by_label('Title text').fill('CreatorX test')
         pg.get_by_label('Import SRT').set_input_files(str(tmp/'s.srt'))
         pg.get_by_label('Upload audio').set_input_files(str(tmp/'music.mp3'))

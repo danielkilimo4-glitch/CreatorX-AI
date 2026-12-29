@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Scissors, Trash2 } from 'lucide-react'
 import { addFile, createProject, getProject, listFiles, listProjects, readFile, saveVideo, uid, type FileMeta, type Project } from '../lib/db'
-import { emptyDoc, keepRanges, offsetOf, parseSrt, sceneTimes, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Ratio, type Segment } from '../lib/video/build'
+import { emptyDoc, keepRanges, LOOKS, offsetOf, parseSrt, sceneTimes, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Look, type Ratio, type Segment } from '../lib/video/build'
 import { Engine } from '../lib/video/engine'
 import { transcribe } from '../lib/ai'
 import { loadSettings } from '../lib/settings'
@@ -262,7 +262,7 @@ export default function VideoStudio({ id }: { id: string }) {
 
         {seg && <section className="card">
           <h2 className="mb-2 font-semibold">2. Trim and split clip {selected + 1}</h2>
-          {url && <video ref={player} src={url} controls playsInline className="max-h-[50dvh] w-full rounded-xl bg-black"
+          {url && <video ref={player} src={url} controls playsInline className="max-h-[50dvh] w-full rounded-xl bg-black" style={{ filter: LOOKS[doc.look]?.css, transform: doc.mirror ? 'scaleX(-1)' : undefined }}
             onTimeUpdate={e => setTime(e.currentTarget.currentTime)} onSeeked={e => setTime(e.currentTarget.currentTime)}
             onLoadedMetadata={e => { e.currentTarget.currentTime = seg.start }} />}
           <p className="mt-2 text-sm text-slate-400">Playhead {clock(time)}</p>
@@ -292,6 +292,9 @@ export default function VideoStudio({ id }: { id: string }) {
             <input type="range" min="0" max="1" step="0.05" className="w-full accent-violet-500" value={doc[k]} onChange={e => patch({ [k]: Number(e.target.value) })} /></label>)}
           <label>Quality<select className="field mt-1" value={doc.quality} onChange={e => patch({ quality: Number(e.target.value) as EditDoc['quality'] })}><option value={480}>480p (fastest)</option><option value={720}>720p</option><option value={1080}>1080p (needs a strong phone)</option></select></label>
           <label>Speed<select className="field mt-1" value={doc.speed} onChange={e => patch({ speed: Number(e.target.value) })}>{[0.5, 0.75, 1, 1.25, 1.5, 2].map(v => <option key={v} value={v}>{v}×</option>)}</select></label>
+          <label>Look<select className="field mt-1" aria-label="Look" value={doc.look} onChange={e => patch({ look: e.target.value as Look })}>{Object.entries(LOOKS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+          <label>Subtitle size<select className="field mt-1" aria-label="Subtitle size" value={doc.subSize} onChange={e => patch({ subSize: Number(e.target.value) })}><option value={0.045}>Small</option><option value={0.055}>Medium</option><option value={0.072}>Large</option></select></label>
+          <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.mirror} onChange={e => patch({ mirror: e.target.checked })} />Mirror the picture</label>
           <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.fade} onChange={e => patch({ fade: e.target.checked })} />Fade through black between clips</label>
         </section>
 
@@ -333,6 +336,7 @@ export default function VideoStudio({ id }: { id: string }) {
           <label className="block">Original volume {Math.round(doc.volume * 100)}%<input type="range" min="0" max="2" step="0.1" className="w-full accent-violet-500" value={doc.volume} onChange={e => patch({ volume: Number(e.target.value) })} /></label>
           <label className="block">Background audio<select className="field mt-1" value={doc.musicId} onChange={e => patch({ musicId: e.target.value, musicRights: false })}>
             <option value="">None</option>{audios.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+          <p className="text-xs text-slate-500">For a voiceover, make one in <a className="underline" href="#/audio">Voice Studio</a>, save it to this project, then pick it here.</p>
           <label className="btn w-full">Upload audio<input type="file" accept="audio/*" className="sr-only" aria-label="Upload audio"
             onChange={e => { const l = Array.from(e.target.files ?? []); e.target.value = ''; if (l.length) void importFiles(l, false) }} /></label>
           {doc.musicId && <>
