@@ -75,13 +75,13 @@ export default function SettingsPage({ settings, onChange }: { settings: Setting
 
       <section className="card mt-4 text-sm">
         <h2 className="mb-2 text-base font-semibold">Privacy</h2>
-        <p className="text-slate-300">This version has no account and no server. Projects, files and settings stay in this browser. Nothing is sent to an AI provider or anyone else. Anyone who can use this browser can see them. Clearing browser data deletes them.</p>
+        <p className="text-slate-300">There is no account. Projects, files, settings and your chat with Daniel are saved in this browser. When you use AI, the text you send (chat messages, writing details) goes through our server to an AI provider (Groq by default). Auto subtitles send the sound of your clips, only after you agree. Our server does not store or log that content; the provider has its own privacy terms. Videos and images are not uploaded. Anyone who can use this browser can see them. Clearing browser data deletes them.</p>
         <button className="btn btn-danger mt-3" onClick={() => setConfirm(true)}>Delete all my data</button>
       </section>
       {confirm && <Confirm title="Delete all data?" message="Every project, file, draft and setting on this device will be permanently removed." action="Delete everything" onClose={() => setConfirm(false)}
         onConfirm={async () => {
           setConfirm(false)
-          try { await deleteEverything(); clearSettings(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
+          try { await deleteEverything(); localStorage.removeItem('creatorx.daniel'); clearSettings(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
           catch (e) { setError(message(e)) }
         }} />}
     </>

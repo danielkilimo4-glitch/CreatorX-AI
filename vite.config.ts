@@ -26,6 +26,6 @@ const CDN = ['https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.13.0/dist/umd/', 'http
 export default defineConfig(({ mode, command }) => ({
   base: './',
   plugins: [react(), tailwind(), ...(mode === 'single' ? [viteSingleFile()] : [serviceWorker(mode !== 'lite')])],
-  define: { __SINGLE__: mode === 'single', __FFMPEG_BASE__: JSON.stringify(mode === 'single' || mode === 'lite' || command === 'serve' ? CDN : ['./ffmpeg/']) },
+  define: { __SINGLE__: mode === 'single', __AI_URL__: JSON.stringify(process.env.VITE_AI_URL || 'https://creatorx-ai-api.onrender.com'), __FFMPEG_BASE__: JSON.stringify(mode === 'single' || mode === 'lite' || command === 'serve' ? CDN : ['./ffmpeg/']) },
   build: mode === 'single' ? { outDir: 'dist-preview', copyPublicDir: false } : mode === 'lite' ? { outDir: 'dist-lite' } : {},
 }))

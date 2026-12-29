@@ -46,7 +46,7 @@ try:
             print('step', flush=True); pg.screenshot(path=str(pathlib.Path('docs')/f'{label}-project.png'))
             pg.goto(URL + '#/dashboard'); expect(pg.get_by_text('Renamed reel', exact=True)).to_be_visible(); no_overflow()
             print('step', flush=True); pg.screenshot(path=f'docs/{label}-dashboard.png')
-            for path in ['agent','automations']:
+            for path in ['automations']:
                 pg.goto(URL + '#/' + path); expect(pg.get_by_text('Not built yet')).to_be_visible(); no_overflow()
             if label == 'phone':
                 pg.get_by_role('button', name='More').click()

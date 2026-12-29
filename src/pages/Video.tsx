@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Scissors, Trash2 } from 'lucide-react'
 import { addFile, createProject, getProject, listFiles, listProjects, readFile, saveVideo, uid, type FileMeta, type Project } from '../lib/db'
-import { emptyDoc, keepRanges, offsetOf, parseSrt, sceneTimes, toSrt, totalLength, type Cue, type EditDoc, type Ratio, type Segment } from '../lib/video/build'
+import { emptyDoc, keepRanges, offsetOf, parseSrt, sceneTimes, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Ratio, type Segment } from '../lib/video/build'
 import { Engine } from '../lib/video/engine'
+import { transcribe } from '../lib/ai'
+import { loadSettings } from '../lib/settings'
 import { load, renderVideo } from '../lib/video/render'
 import { formatBytes } from '../lib/plans'
 import { download } from '../lib/zip'
@@ -50,6 +52,10 @@ export default function VideoStudio({ id }: { id: string }) {
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [out, setOut] = useState<{ blob: Blob; url: string; name: string }>()
+  const [consent, setConsent] = useState(false)
+  const [speech, setSpeech] = useState(loadSettings().language === 'Kiswahili' ? 'sw' : 'en')
+  const [subNote, setSubNote] = useState('')
+  const stop = useRef<AbortController>(undefined)
   const player = useRef<HTMLVideoElement>(null)
   const engine = useRef<Engine>(undefined)
   const loaded = useRef(false)
@@ -66,7 +72,7 @@ export default function VideoStudio({ id }: { id: string }) {
       }
       loaded.current = !!p
     }).catch(e => setError(message(e)))
-    return () => { live = false; engine.current?.abort() }
+    return () => { live = false; engine.current?.abort(); stop.current?.abort() }
   }, [id])
 
   // Autosave the edit.
@@ -179,6 +185,33 @@ export default function VideoStudio({ id }: { id: string }) {
     setNote(`Saved ${name} to this project and started the download.`)
   })
 
+  const autoSubtitles = () => job(async () => {
+    setSubNote('')
+    const doc = latest.current, abort = new AbortController(); stop.current = abort
+    const e = await getEngine()
+    const sources = new Map<string, boolean>(), made: string[] = []
+    let data: BlobPart
+    try {
+      for (const s of doc.segments) if (!sources.has(s.fileId)) {
+        const meta = files.find(f => f.id === s.fileId)!
+        setBusy({ text: `Reading ${meta.name}…` })
+        made.push(`in-${s.fileId}`)
+        sources.set(s.fileId, (await load(e, meta, `in-${s.fileId}`)).hasAudio)
+      }
+      if (![...sources.values()].some(Boolean)) throw new Error('These clips have no sound, so there is nothing to transcribe.')
+      setBusy({ text: 'Preparing the sound…' })
+      made.push('speech.mp3')
+      await e.make(speechArgs(doc.segments.map(s => ({ input: `in-${s.fileId}`, seg: s, hasAudio: sources.get(s.fileId)! })), doc.speed, 'speech.mp3'), 'speech.mp3')
+      data = await e.read('speech.mp3')
+    } finally { if (!e.dead) for (const name of made) await e.remove(name) }
+    setBusy({ text: 'Transcribing… the free server can take a minute to wake up.' })
+    const cues = toCues(await transcribe(new Blob([data], { type: 'audio/mpeg' }), speech, abort.signal))
+    if (!cues.length) return setSubNote('No speech was found.')
+    // One undo step is simply deleting; typed subtitles are kept.
+    patch({ subtitles: [...latest.current.subtitles, ...cues.map(c => ({ ...c, id: uid() }))] })
+    setSubNote(`Added ${cues.length} subtitle(s). Read them through and fix any mistakes.`)
+  })
+
   const exportVideo = () => job(async () => {
     save(); setOut(undefined)
     const e = await getEngine()
@@ -274,6 +307,13 @@ export default function VideoStudio({ id }: { id: string }) {
               <button type="button" className="btn btn-danger !px-3" aria-label={`Delete subtitle ${i + 1}`} onClick={() => patch({ subtitles: doc.subtitles.filter(x => x.id !== c.id) })}><Trash2 size={16} /></button>
             </div>
           </div>)}
+          <div className="space-y-2 rounded-xl border border-violet-500/40 p-3">
+            <h3 className="font-semibold">Auto subtitles (AI)</h3>
+            <label className="block">Spoken language<select className="field mt-1" value={speech} onChange={e => setSpeech(e.target.value)}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
+            <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={consent} onChange={e => setConsent(e.target.checked)} />Send the sound of these clips to the AI server to be transcribed</label>
+            <button type="button" className="btn btn-primary w-full" disabled={!consent || !doc.segments.length || doc.segments.some(s => s.end - s.start < 0.1)} onClick={autoSubtitles}>Make subtitles</button>
+            {subNote && <p role="status" className="text-emerald-300">{subNote}</p>}
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" className="btn" onClick={() => { const start = Math.round(playhead * 10) / 10; patch({ subtitles: [...doc.subtitles, { id: uid(), start, end: start + 2, text: '' }] }) }}>Add subtitle</button>
             <label className="btn">Import SRT<input type="file" accept=".srt,.vtt" className="sr-only" aria-label="Import SRT" onChange={async e => {
@@ -285,7 +325,7 @@ export default function VideoStudio({ id }: { id: string }) {
             }} /></label>
           </div>
           {!!doc.subtitles.length && <button type="button" className="btn w-full" onClick={() => download(new Blob([toSrt(doc.subtitles)], { type: 'text/plain' }), 'subtitles.srt')}>Download SRT</button>}
-          <p className="text-xs text-slate-500">Times are seconds in the finished video. You type the subtitles; automatic transcription isn’t available yet.</p>
+          <p className="text-xs text-slate-500">Times are seconds in the finished video. If you change clips or speed afterwards, check the timing.</p>
         </section>
 
         <section className="card space-y-3 text-sm">
@@ -310,7 +350,7 @@ export default function VideoStudio({ id }: { id: string }) {
           <p className="text-sm text-violet-300">{busy.text}{busy.fraction !== undefined && ` ${Math.round(busy.fraction * 100)}%`}</p>
           {busy.fraction !== undefined && <progress className="mt-2 w-full accent-violet-500" value={busy.fraction} max={1} />}
           <p className="my-2 text-xs text-slate-400">Keep this screen open. Phones can take several minutes.</p>
-          <button type="button" className="btn w-full" onClick={() => engine.current?.abort()}>Cancel</button>
+          <button type="button" className="btn w-full" onClick={() => { engine.current?.abort(); stop.current?.abort() }}>Cancel</button>
         </div> : <button type="button" className="btn btn-primary w-full" disabled={!doc.segments.length || doc.segments.some(s => s.end - s.start < 0.1)} onClick={exportVideo}>Export MP4</button>}
         {out && <div className="mt-3">
           <video src={out.url} controls playsInline aria-label="Exported video" className="max-h-[60dvh] w-full rounded-xl bg-black" />

@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { write } from '../lib/ai'
+import { message } from '../ui'
 import { makePdf } from '../lib/pdf'
 import { loadSettings } from '../lib/settings'
 import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../studio'
@@ -24,6 +26,8 @@ function Editor({ project, refresh }: StudioProps) {
   const [doc, setDoc, saveError] = useProjectData(project, 'writing', () => ({ kind: 'TikTok script', topic: '', platform: '', audience: '', tone: 'Friendly', language: loadSettings().language as string, length: 'Short', text: '' }))
   const [status, setStatus] = useState('')
   const [out, setOut] = useState<{ blob: Blob; name: string }>()
+  const [writing, setWriting] = useState(false)
+  const [error, setError] = useState('')
   const set = (p: Partial<typeof doc>) => { setDoc(v => ({ ...v, ...p })); setOut(undefined); setStatus('') }
   const copy = (text: string, done: string) => navigator.clipboard.writeText(text).then(() => setStatus(done)).catch(() => setStatus('Copying was blocked. Select the text and copy it.'))
   const field = (k: 'topic' | 'platform' | 'audience', label: string) => <label>{label}<input className="field mt-1" value={doc[k]} onChange={e => set({ [k]: e.target.value })} /></label>
@@ -38,12 +42,22 @@ function Editor({ project, refresh }: StudioProps) {
         <label>Tone<select className="field mt-1" value={doc.tone} onChange={e => set({ tone: e.target.value })}>{['Friendly', 'Professional', 'Bold', 'Funny', 'Inspiring'].map(t => <option key={t}>{t}</option>)}</select></label>
         <label>Length<select className="field mt-1" value={doc.length} onChange={e => set({ length: e.target.value })}>{['Short', 'Medium', 'Long'].map(t => <option key={t}>{t}</option>)}</select></label>
         <label className="col-span-2">Language<select className="field mt-1" value={doc.language} onChange={e => set({ language: e.target.value })}><option>English</option><option>Kiswahili</option></select></label>
+        <button type="button" className="btn btn-primary col-span-2" disabled={writing || !doc.topic.trim()} onClick={async () => {
+          setError(''); setStatus(''); setWriting(true)
+          try {
+            const text = await write({ kind: doc.kind, topic: doc.topic, platform: doc.platform, audience: doc.audience, tone: doc.tone, language: doc.language, length: doc.length, text: doc.text })
+            // Keep the old words: the draft goes underneath.
+            setDoc(v => ({ ...v, text: (v.text ? v.text + '\n\n--- AI draft ---\n' : '') + text })); setOut(undefined); setStatus('AI draft added. Check the facts before you use it.')
+          } catch (e) { setError(message(e)) } finally { setWriting(false) }
+        }}>{writing ? 'Writing… (first time can take a minute)' : 'Write with AI'}</button>
+        <p className="col-span-2 text-xs text-slate-500">Add a topic first. Your details and any text below are sent to the AI provider.</p>
+        {error && <div className="col-span-2"><ErrorNote text={error} /></div>}
         <button type="button" className="btn" onClick={() => set({ text: (doc.text ? doc.text + '\n\n' : '') + TEMPLATES[doc.kind] })}>Insert outline</button>
         <button type="button" className="btn" onClick={() => copy(`Write a ${doc.length.toLowerCase()} ${doc.kind} in ${doc.language}. Topic: ${doc.topic || '(add topic)'}. Platform: ${doc.platform || 'any'}. Audience: ${doc.audience || 'general'}. Tone: ${doc.tone}. Don't invent facts, prices or statistics.`, 'Brief copied. Paste it into an AI assistant, then paste the result here.')}>Copy AI brief</button>
       </section>
       <section className="card">
         <textarea className="field min-h-72" aria-label="Your text" placeholder="Write here…" value={doc.text} onChange={e => set({ text: e.target.value })} />
-        <p className="my-2 text-xs text-slate-400">{words} words. Saved automatically. Built-in AI writing isn’t connected.</p>
+        <p className="my-2 text-xs text-slate-400">{words} words. Saved automatically.</p>
         {status && <p role="status" className="mb-2 text-sm text-emerald-300">{status}</p>}
         <ErrorNote text={saveError} />
         <div className="grid grid-cols-3 gap-2">

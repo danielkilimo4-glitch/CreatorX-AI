@@ -119,3 +119,37 @@ export function parseSrt(text: string): Omit<Cue, 'id'>[] {
     return body ? [{ start: sec(m[1], m[2], m[3], m[4]), end: sec(m[5], m[6], m[7], m[8]), text: body }] : []
   })
 }
+
+/** The finished video's sound as one small mono file, so subtitle times match the export. */
+export function speechArgs(parts: { input: string; seg: Segment; hasAudio: boolean }[], speed: number, output: string) {
+  const args: string[] = [], graph: string[] = []
+  let inputs = 0
+  parts.forEach((p, i) => {
+    const len = n(segmentLength(p.seg, speed))
+    if (p.hasAudio) {
+      args.push('-ss', n(p.seg.start), '-t', n(p.seg.end - p.seg.start), '-i', p.input)
+      graph.push(`[${inputs++}:a]asetpts=PTS-STARTPTS,atempo=${speed},aresample=16000,aformat=channel_layouts=mono,apad,atrim=0:${len}[a${i}]`)
+    } else graph.push(`anullsrc=r=16000:cl=mono,atrim=0:${len}[a${i}]`)
+  })
+  graph.push(`${parts.map((_, i) => `[a${i}]`).join('')}concat=n=${parts.length}:v=0:a=1[a]`)
+  return [...args, '-filter_complex', graph.join(';'), '-map', '[a]', '-c:a', 'libmp3lame', '-b:a', '32k', output]
+}
+
+/** Splits long transcript lines into phone-sized captions, sharing the time by length. */
+export function toCues(lines: { start: number; end: number; text: string }[], max = 60) {
+  return lines.flatMap(l => {
+    const words = l.text.trim().split(/\s+/).filter(Boolean), chunks: string[] = []
+    for (const w of words) {
+      const last = chunks[chunks.length - 1]
+      if (last !== undefined && last.length + w.length < max) chunks[chunks.length - 1] = `${last} ${w}`
+      else chunks.push(w)
+    }
+    const total = chunks.reduce((t, c) => t + c.length, 0), span = Math.max(0, l.end - l.start)
+    let at = l.start
+    return chunks.map(text => {
+      const start = at
+      at += span * text.length / total
+      return { start: Math.round(start * 100) / 100, end: Math.round(at * 100) / 100, text }
+    })
+  })
+}

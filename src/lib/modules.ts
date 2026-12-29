@@ -6,7 +6,7 @@ export interface Module { path: string; label: string; icon: LucideIcon; blurb?:
 
 export const MODULES: Module[] = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { path: '/agent', label: 'AI Agent', icon: Bot, phase: 3, summary: 'Describe an outcome and have specialist agents carry it out with your approval.', planned: ['Task planning and tool calling', 'Progress tracking and error handling', 'Approval before results are used'], needs: 'An AI model API key, held on a server.' },
+  { path: '/agent', label: 'AI Agent', icon: Bot, blurb: 'Chat with Daniel. He drafts, you approve.' },
   { path: '/video', label: 'Video Studio', icon: Clapperboard, blurb: 'Trim, merge, resize, caption and export.' },
   { path: '/image', label: 'Image Studio', icon: Image, blurb: 'Posts, posters and thumbnails.' },
   { path: '/audio', label: 'Audio Studio', icon: AudioLines, blurb: 'Trim, join, clean up and convert.' },

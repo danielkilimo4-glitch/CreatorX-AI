@@ -16,6 +16,7 @@ const Documents = lazy(() => import('./pages/Documents'))
 const Social = lazy(() => import('./pages/Social'))
 const Marketing = lazy(() => import('./pages/Marketing'))
 import SettingsPage from './pages/Settings'
+import Daniel, { Chat } from './Daniel'
 
 /** A screen can fail to load when the site has just been updated or the connection drops. */
 class LoadGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -82,11 +83,12 @@ export default function App() {
     : path === '/social' ? <Social />
     : path === '/marketing' ? <Marketing />
     : path === '/dashboard' ? <Dashboard name={settings.displayName} />
+    : path === '/agent' ? <div className="flex h-[calc(100dvh-11rem)] min-h-[26rem] flex-col"><Heading title="AI Agent" sub="Daniel plans and drafts. You approve before anything is saved." /><Chat /></div>
     : path === '/settings' ? <SettingsPage settings={settings} onChange={setSettings} />
     : module?.phase ? <Planned m={module} />
     : <><Heading title="Page not found" /><a className="btn" href="#/dashboard">Go to dashboard</a></>
 
-  if (path === '/') return <div className={settings.calm ? 'calm' : ''}><Home /></div>
+  if (path === '/') return <div className={settings.calm ? 'calm' : ''}><Home /><Daniel raised={false} /></div>
 
   const tabs = ['/dashboard', '/video', '/projects'].map(p => MODULES.find(m => m.path === p)!)
   return (
@@ -106,6 +108,7 @@ export default function App() {
         {tabs.map(m => <a key={m.path} href={'#' + m.path} className={`flex min-h-16 flex-col items-center justify-center gap-1 text-xs ${path.startsWith(m.path) ? 'text-violet-300' : 'text-slate-400'}`}><m.icon size={21} />{m.label}</a>)}
         <button className="flex min-h-16 cursor-pointer flex-col items-center justify-center gap-1 text-xs text-slate-400" onClick={() => setMore(true)}><Menu size={21} />More</button>
       </nav>
+      {path !== '/agent' && <Daniel raised />}
       {more && <Modal title="All areas" onClose={() => setMore(false)}>
         <div className="grid grid-cols-1 gap-1">{MODULES.map(m => <NavLink key={m.path} m={m} path={path} onClick={() => setMore(false)} />)}</div>
       </Modal>}
