@@ -19,12 +19,12 @@ export function makePay(env, fetcher) {
   const tester = v('MPESA_TEST_EMAIL').toLowerCase()
   const db = (v('SUPABASE_URL') || 'https://criafyiksodvarggbjbc.supabase.co').replace(/\/$/, '')
   const publicKey = v('SUPABASE_PUBLISHABLE_KEY') || 'sb_publishable_YevBiH3Fmt-qgsD7O2BbvQ_7xqu9OSD'
-  const service = v('SUPABASE_SERVICE_KEY')
+  const dbSecret = v('PAY_DB_SECRET')
   const self = (v('PUBLIC_URL') || v('RENDER_EXTERNAL_URL')).replace(/\/$/, '')
   const api = v('MPESA_BASE_URL') || (mode === 'live' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke')
-  const ready = !!(key && secret && code && passkey && service && self)
+  const ready = !!(key && secret && code && passkey && dbSecret && self)
   // Names only, never values: tells the owner what is still to be set.
-  const missing = Object.entries({ MPESA_KEY: key, MPESA_SECRET: secret, MPESA_SHORTCODE: code, MPESA_PASSKEY: passkey, SUPABASE_SERVICE_KEY: service, PUBLIC_URL: self }).filter(([, x]) => !x).map(([k]) => k)
+  const missing = Object.entries({ MPESA_KEY: key, MPESA_SECRET: secret, MPESA_SHORTCODE: code, MPESA_PASSKEY: passkey, PAY_DB_SECRET: dbSecret, PUBLIC_URL: self }).filter(([, x]) => !x).map(([k]) => k)
   if (code && missing.length) console.log('M-Pesa is off. Missing:', missing.join(', '))
   const hook = createHash('sha256').update('callback:' + secret).digest('hex').slice(0, 32)
 
@@ -43,9 +43,10 @@ export function makePay(env, fetcher) {
     return r.ok && r.data?.id ? { id: r.data.id, email: String(r.data.email || '').toLowerCase() } : undefined
   }
 
-  async function rest(path, init = {}) {
-    const r = await call(`${db}/rest/v1/${path}`, { ...init, headers: { apikey: service, ...(service.startsWith('sb_') ? {} : { authorization: `Bearer ${service}` }), 'content-type': 'application/json', prefer: 'return=minimal' } })
-    if (!r.ok) { console.error('database status', r.status); throw new Fail(502, 'Couldn’t save the payment. Try again.') }
+  /** Database functions that only work with this server's own password. */
+  async function rpc(name, args) {
+    const r = await call(`${db}/rest/v1/rpc/${name}`, { method: 'POST', headers: { apikey: publicKey, 'content-type': 'application/json' }, body: JSON.stringify({ secret: dbSecret, ...args }) })
+    if (!r.ok) { console.error('database status', r.status); throw new Fail(502, 'Couldn’t reach the payment records. Try again.') }
     return r.data
   }
 
@@ -63,9 +64,8 @@ export function makePay(env, fetcher) {
   const allowed = u => ready && (mode === 'live' || (!!tester && u.email === tester))
 
   async function proUntil(id) {
-    if (!service) return 0
-    const rows = await rest(`pro?user_id=eq.${encodeURIComponent(id)}&select=paid_until`)
-    const t = Date.parse(rows?.[0]?.paid_until || '')
+    if (!dbSecret) return 0
+    const t = Date.parse(await rpc('pay_pro_until', { uid: id }) || '')
     return t > Date.now() ? t : 0
   }
 
@@ -75,11 +75,11 @@ export function makePay(env, fetcher) {
     const result = r.data?.ResultCode
     if (result === undefined || result === null || result === '') return 'pending'
     const ok = String(result) === '0'
-    await rest('rpc/finish_payment', { method: 'POST', body: JSON.stringify({ checkout, ok, mpesa_receipt: receipt }) })
+    await rpc('pay_finish', { checkout, ok, receipt })
     return ok ? 'paid' : 'failed'
   }
 
-  const find = async checkout => (await rest(`payments?checkout_id=eq.${encodeURIComponent(checkout)}&select=user_id,status,mode`))?.[0]
+  const find = async checkout => (await rpc('pay_find', { checkout }))?.[0]
 
   return {
     ready, mode, hook, user, proUntil,
@@ -95,7 +95,7 @@ export function makePay(env, fetcher) {
       })
       const checkout = r.data?.CheckoutRequestID
       if (!r.ok || !checkout) { console.error('stk status', r.status, r.data?.errorCode); throw new Fail(502, 'M-Pesa didn’t accept the request. Check the number and try again.') }
-      await rest('payments', { method: 'POST', body: JSON.stringify({ checkout_id: checkout, user_id: u.id, amount: PRICE, phone_end: from.slice(-3), mode }) })
+      await rpc('pay_add', { checkout, uid: u.id, amount: PRICE, phone_end: from.slice(-3), mode })
       return { checkout }
     },
     async check(u, checkout) {

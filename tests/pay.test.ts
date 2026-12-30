@@ -16,10 +16,12 @@ async function fake(url: string, init: any = {}) {
   if (u.pathname === '/oauth/v1/generate') return reply({ access_token: 't' })
   if (u.pathname.endsWith('/processrequest')) { sent = body; return reply({ CheckoutRequestID: 'ws_' + (payments.size + 1) }) }
   if (u.pathname.endsWith('/query')) return answer === undefined ? reply({ errorCode: '500.001.1001' }, 500) : reply({ ResultCode: answer })
-  if (u.pathname === '/rest/v1/payments' && init.method === 'POST') { payments.set(body.checkout_id, { ...body, status: 'pending' }); return reply(null, 201) }
-  if (u.pathname === '/rest/v1/payments') { const p = payments.get(u.searchParams.get('checkout_id')!.slice(3)); return reply(p ? [p] : []) }
-  if (u.pathname === '/rest/v1/pro') { const t = pro.get(u.searchParams.get('user_id')!.slice(3)); return reply(t ? [{ paid_until: t }] : []) }
-  if (u.pathname === '/rest/v1/rpc/finish_payment') {
+  const rpc = u.pathname.split('/rpc/')[1]
+  if (rpc && body.secret !== 'dbs') return reply({}, 401)
+  if (rpc === 'pay_add') { payments.set(body.checkout, { user_id: body.uid, mode: body.mode, status: 'pending' }); return reply(null) }
+  if (rpc === 'pay_find') { const p = payments.get(body.checkout); return reply(p ? [p] : []) }
+  if (rpc === 'pay_pro_until') return reply(pro.get(body.uid) ?? null)
+  if (rpc === 'pay_finish') {
     const p = payments.get(body.checkout)
     p.status = body.ok ? 'paid' : 'failed'
     if (body.ok) pro.set(p.user_id, new Date(Date.now() + 30 * 86400_000).toISOString())
@@ -28,7 +30,7 @@ async function fake(url: string, init: any = {}) {
   return reply({}, 404)
 }
 
-const env = { MPESA_KEY: 'k', MPESA_SECRET: 's', MPESA_SHORTCODE: '174379', MPESA_PASSKEY: 'p', MPESA_TEST_EMAIL: 'owner@x.ke', SUPABASE_SERVICE_KEY: 'sb_secret_x', PUBLIC_URL: 'https://api.test', ALLOWED_ORIGINS: 'http://app' }
+const env = { MPESA_KEY: 'k', MPESA_SECRET: 's', MPESA_SHORTCODE: '174379', MPESA_PASSKEY: 'p', MPESA_TEST_EMAIL: 'owner@x.ke', PAY_DB_SECRET: 'dbs', PUBLIC_URL: 'https://api.test', ALLOWED_ORIGINS: 'http://app' }
 const server = makeServer(env, fake as typeof fetch)
 let base = ''
 beforeAll(() => new Promise<void>(r => server.listen(0, () => { base = `http://localhost:${server.address().port}`; r() })))
