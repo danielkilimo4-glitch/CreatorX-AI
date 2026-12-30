@@ -73,7 +73,9 @@ export function makePay(env, fetcher) {
   async function settle(checkout, receipt = '') {
     const r = await daraja('/mpesa/stkpushquery/v1/query', { CheckoutRequestID: checkout })
     const result = r.data?.ResultCode
-    if (result === undefined || result === null || result === '') return 'pending'
+    // 4999 means Safaricom is still waiting for the person to answer the prompt.
+    if (result === undefined || result === null || result === '' || String(result) === '4999') return 'pending'
+    console.log('M-Pesa result', String(result), String(r.data?.ResultDesc || '').slice(0, 120))
     const ok = String(result) === '0'
     await rpc('pay_finish', { checkout, ok, receipt })
     return ok ? 'paid' : 'failed'

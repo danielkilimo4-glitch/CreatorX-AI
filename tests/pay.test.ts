@@ -62,6 +62,8 @@ describe('M-Pesa', () => {
     const forged = { Body: { stkCallback: { CheckoutRequestID: data.checkout, ResultCode: 0 } } }
     await post(hook, '', forged, '')
     expect(pro.size).toBe(0)
+    answer = '4999'
+    expect((await post('/pay/check', 'owner', data)).data.state).toBe('pending')
     answer = '0'
     await post(hook, '', forged, '')
     expect(pro.has('owner')).toBe(true)
