@@ -49,7 +49,7 @@ export default function Library() {
       <ul className="space-y-2">
         {shown.slice(0, limit).map(f => <li key={f.id} className="card flex items-center gap-2 !p-3">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm">{f.name}</div>
+            <div data-no-translate className="truncate text-sm">{f.name}</div>
             <a href={`#/projects/${f.projectId}`} className="block truncate text-xs text-slate-400 underline">{projectName(f.projectId)}</a>
             <div className="text-xs text-slate-500">{formatBytes(f.size)} · {when(f.createdAt)}</div>
           </div>

@@ -49,6 +49,8 @@ function NavLink({ m, path, onClick }: { m: Module; path: string; onClick?: () =
   )
 }
 
+const Loading = () => <div role="status" className="space-y-3 py-6"><div className="spinner mx-auto" /><span className="sr-only">Loading…</span><div className="shimmer" /><div className="shimmer" /><div className="shimmer" /></div>
+
 function Planned({ m }: { m: Module }) {
   return (
     <>
@@ -122,7 +124,7 @@ export default function App() {
           <a href="#/" className="font-extrabold tracking-wide lg:invisible">CREATOR<span className="text-violet-400">X</span> AI</a>
           {install && <button className="btn" onClick={() => { void install.prompt(); setInstall(undefined) }}>Install app</button>}
         </header>
-        <main key={path} className="fade mx-auto max-w-5xl px-4 pb-28 lg:pb-10"><LoadGuard><Suspense fallback={<p role="status">Loading…</p>}>{page}</Suspense></LoadGuard></main>
+        <main key={path} className="fade mx-auto max-w-5xl px-4 pb-28 lg:pb-10"><LoadGuard><Suspense fallback={<Loading />}>{page}</Suspense></LoadGuard></main>
       </div>
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-4 border-t border-white/10 bg-ink/95 pb-[env(safe-area-inset-bottom)] lg:hidden">
         {tabs.map(m => <a key={m.path} href={'#' + m.path} className={`flex min-h-16 flex-col items-center justify-center gap-1 text-xs ${path.startsWith(m.path) ? 'text-violet-300' : 'text-slate-400'}`}><m.icon size={21} />{m.label}</a>)}

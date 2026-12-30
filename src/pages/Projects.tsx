@@ -36,7 +36,7 @@ export default function Projects({ creating }: { creating: boolean }) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {shown?.map(p =>
           <a key={p.id} href={`#/projects/${p.id}`} className="card transition hover:border-violet-500/50">
-            <div className="truncate font-medium">{p.name}</div>
+            <div data-no-translate className="truncate font-medium">{p.name}</div>
             <div className="mt-1 text-xs text-slate-400 capitalize">{p.type} · {when(p.updatedAt)}</div>
           </a>)}
       </div>

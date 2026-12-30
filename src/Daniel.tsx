@@ -115,14 +115,14 @@ export function Chat({ onNavigate }: { onNavigate?: () => void }) {
           <p className="card">Habari! I’m Daniel. Tell me what you want to make or get done.</p>
           {IDEAS.map(i => <button key={i} type="button" className="btn w-full !justify-start py-2 text-left" disabled={status === 'checking'} onClick={() => void send(i)}>{i}</button>)}
         </>}
-        {state.shown.map((s, i) => <div key={i} className={`w-fit max-w-[88%] rounded-2xl px-3 py-2 break-words whitespace-pre-wrap ${s.from === 'me' ? 'ml-auto bg-violet-600' : 'bg-white/10'}`}>
+        {state.shown.map((s, i) => <div key={i} data-no-translate className={`w-fit max-w-[88%] rounded-2xl px-3 py-2 break-words whitespace-pre-wrap ${s.from === 'me' ? 'ml-auto bg-violet-600' : 'bg-white/10'}`}>
           {s.text}
           {s.from === 'daniel' && s.text.length > 80 && <button type="button" className="mt-2 flex min-h-11 cursor-pointer items-center gap-1 text-xs text-slate-300" onClick={() => void navigator.clipboard.writeText(s.text).catch(() => setError('Copying was blocked.'))}><Copy size={14} />Copy</button>}
           {s.links?.map(l => <a key={l.href} href={l.href} onClick={onNavigate} className="btn mt-2 flex capitalize">{l.label}</a>)}
         </div>)}
         {pending.map(a => <div key={a.call.id} className="card border-violet-500/60">
           <p className="font-semibold">{a.title}?</p>
-          <p className="my-2 max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-slate-300">{a.detail}</p>
+          <p data-no-translate className="my-2 max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-slate-300">{a.detail}</p>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" className="btn btn-primary" onClick={() => void decide(a, true)}>Approve</button>
             <button type="button" className="btn" onClick={() => void decide(a, false)}>Cancel</button>

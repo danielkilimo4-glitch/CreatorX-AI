@@ -3,6 +3,7 @@ import { listEvents, listFiles, listProjects, type Event, type Project } from '.
 import { currentPlan, formatBytes } from '../lib/plans'
 import { MODULES } from '../lib/modules'
 import { matchTools } from '../lib/intent'
+import Tour from '../Tour'
 import { Heading, ErrorNote, when, message } from '../ui'
 
 export default function Dashboard({ name }: { name: string }) {
@@ -21,6 +22,7 @@ export default function Dashboard({ name }: { name: string }) {
   return (
     <>
       <Heading title={name ? `Welcome, ${name}` : 'Welcome to CREATORX AI'} sub="Create More. Do More." />
+      <Tour />
       <ErrorNote text={error} />
       <section className="card mb-4 border-violet-500/30 bg-linear-to-br from-violet-600/20 to-blue-600/10">
         <label className="block text-sm font-semibold">What do you want to make?
@@ -48,7 +50,7 @@ export default function Dashboard({ name }: { name: string }) {
             {data.projects.length === 0 && <p className="text-sm text-slate-400">No projects yet. Pick a studio above to start.</p>}
             {data.projects.slice(0, 5).map(p =>
               <a key={p.id} href={link(p)} className="flex min-h-11 items-center justify-between gap-3 border-t border-white/5 py-2">
-                <span className="min-w-0 truncate">{p.name}</span><span className="shrink-0 text-xs text-slate-400">{when(p.updatedAt)}</span>
+                <span data-no-translate className="min-w-0 truncate">{p.name}</span><span className="shrink-0 text-xs text-slate-400">{when(p.updatedAt)}</span>
               </a>)}
           </section>
           <section className="card">

@@ -1,5 +1,5 @@
-export interface Settings { displayName: string; business: string; language: 'English' | 'Kiswahili'; calm: boolean }
-const DEFAULTS: Settings = { displayName: '', business: '', language: 'English', calm: false }
+export interface Settings { displayName: string; business: string; language: 'English' | 'Kiswahili'; calm: boolean; ui: 'en' | 'sw' }
+const DEFAULTS: Settings = { displayName: '', business: '', language: 'English', calm: false, ui: 'en' }
 const KEY = 'creatorx.settings'
 
 export function loadSettings(): Settings {

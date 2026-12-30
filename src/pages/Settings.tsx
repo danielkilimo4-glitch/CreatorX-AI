@@ -33,13 +33,15 @@ export default function SettingsPage({ settings, onChange }: { settings: Setting
       <Heading title="Settings" />
       <form className="card space-y-3" onSubmit={e => {
         e.preventDefault()
-        if (saveSettings(form)) { onChange(form); setStatus('Settings saved.'); setError('') }
+        const relabel = form.ui !== settings.ui
+        if (saveSettings(form)) { if (relabel) return location.reload(); onChange(form); setStatus('Settings saved.'); setError('') }
         else setError('This browser is blocking storage, so settings can’t be saved.')
       }}>
         <label className="block text-sm">Your name<input className="field mt-1" maxLength={60} value={form.displayName} onChange={e => set('displayName', e.target.value)} /></label>
         <label className="block text-sm">Business or brand<input className="field mt-1" maxLength={80} value={form.business} onChange={e => set('business', e.target.value)} /></label>
         <label className="block text-sm">Preferred content language<select className="field mt-1" value={form.language} onChange={e => set('language', e.target.value as Settings['language'])}><option>English</option><option>Kiswahili</option></select></label>
-        <p className="text-xs text-slate-500">Used by the Writing Studio when it arrives. The app itself is in English.</p>
+        <label className="block text-sm">App language<select className="field mt-1" data-testid="ui-language" value={form.ui} onChange={e => set('ui', e.target.value as Settings['ui'])}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
+        <p className="text-xs text-slate-500">Menus and main buttons change to Kiswahili. Some longer messages stay in English.</p>
         <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="size-5 accent-violet-500" checked={form.calm} onChange={e => set('calm', e.target.checked)} />Reduce animations</label>
         <button className="btn btn-primary">Save settings</button>
         {status && <p role="status" className="text-sm text-emerald-300">{status}</p>}
