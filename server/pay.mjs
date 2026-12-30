@@ -23,6 +23,9 @@ export function makePay(env, fetcher) {
   const self = (v('PUBLIC_URL') || v('RENDER_EXTERNAL_URL')).replace(/\/$/, '')
   const api = v('MPESA_BASE_URL') || (mode === 'live' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke')
   const ready = !!(key && secret && code && passkey && service && self)
+  // Names only, never values: tells the owner what is still to be set.
+  const missing = Object.entries({ MPESA_KEY: key, MPESA_SECRET: secret, MPESA_SHORTCODE: code, MPESA_PASSKEY: passkey, SUPABASE_SERVICE_KEY: service, PUBLIC_URL: self }).filter(([, x]) => !x).map(([k]) => k)
+  if (code && missing.length) console.log('M-Pesa is off. Missing:', missing.join(', '))
   const hook = createHash('sha256').update('callback:' + secret).digest('hex').slice(0, 32)
 
   async function call(url, init) {
