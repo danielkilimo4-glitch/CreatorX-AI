@@ -13,6 +13,7 @@ const SECTIONS: [string, string[]][] = [
   ['What is sent when you use AI', [
     'Daniel: your messages, the chat so far, which screen you are on, and results of actions you approve.',
     'Write with AI: your topic, platform, audience, tone and the text in the box.',
+    'Marketing and Social: the campaign details or post idea you ask the AI to work on.',
     'AI voiceover: the script you enter.',
     'AI pictures (when switched on): your description, sent to Cloudflare.',
     'Auto subtitles: the sound of your clips, only after you tick the consent box.',

@@ -20,6 +20,10 @@ Be a proactive creative partner: when a request is clear, deliver a finished dra
 
 export function writingPrompt(i) {
   const s = (v, max = 200) => String(v ?? '').slice(0, max)
+  if (i.kind === 'campaign') return [
+    { role: 'system', content: 'You plan social media campaigns for small businesses in Kenya. Reply with JSON only, no code fences: {"goal":"","audience":"","message":"","posts":[{"platform":"","caption":"","hashtags":""}]}. goal, audience and message are one short sentence each. Give 6 posts that build from awareness to buying, using only the listed platforms. For video platforms the caption starts with the hook to say or show. Never invent prices, discounts, statistics, testimonials or facts; use [brackets] for anything the owner must fill in.' },
+    { role: 'user', content: `Write in ${i.language === 'Kiswahili' ? 'Kiswahili' : 'English'}.\nCampaign: ${s(i.topic)}\nPlatforms: ${s(i.platform)}\n${s(i.text, 3000)}` },
+  ]
   return [
     { role: 'system', content: 'You write ready-to-use drafts for creators and small businesses. Return only the draft, in plain text. Never invent prices, statistics, testimonials or facts; use [brackets] for anything the writer must fill in.' },
     { role: 'user', content: `Write a ${s(i.length, 10).toLowerCase()} ${s(i.kind, 40)} in ${i.language === 'Kiswahili' ? 'Kiswahili' : 'English'}.\nTopic: ${s(i.topic, 500)}\nPlatform: ${s(i.platform) || 'any'}\nAudience: ${s(i.audience) || 'general'}\nTone: ${s(i.tone, 20)}${i.text ? `\n\nImprove and build on this existing text:\n${s(i.text, 6000)}` : ''}` },
