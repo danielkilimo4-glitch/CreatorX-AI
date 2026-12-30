@@ -3,6 +3,15 @@ import { createHash } from 'node:crypto'
 
 export const PRICE = 150
 
+// Safaricom's result codes, in words a customer can act on.
+const WHY = {
+  1: 'Your M-Pesa balance wasn’t enough.',
+  1032: 'You cancelled the M-Pesa prompt.',
+  1037: 'The M-Pesa prompt didn’t reach your phone or wasn’t answered in time.',
+  2001: 'The M-Pesa PIN was wrong.',
+  1001: 'Another M-Pesa request was still open on that number. Wait a minute.',
+}
+
 export class Fail extends Error { constructor(status, message) { super(message); this.status = status } }
 
 /** 07.., 01.., 2547.. or +2547.. becomes 2547XXXXXXXX. */
@@ -84,7 +93,7 @@ export function makePay(env, fetcher) {
   }
 
   const gap = env.PAY_CHECK_GAP_MS === undefined ? 10_000 : Number(env.PAY_CHECK_GAP_MS)
-  const asked = new Map()
+  const asked = new Map(), reasons = new Map()
 
   /** Asks Safaricom directly, so a forged callback can't unlock anything. */
   async function settle(checkout, receipt = '', now = false) {
@@ -98,6 +107,7 @@ export function makePay(env, fetcher) {
     if (result === undefined || result === null || result === '' || String(result) === '4999') return 'pending'
     console.log('M-Pesa result', String(result), String(r.data?.ResultDesc || '').slice(0, 120))
     const ok = String(result) === '0'
+    if (!ok) { if (reasons.size > 500) reasons.clear(); reasons.set(checkout, WHY[result] || '') }
     await rpc('pay_finish', { checkout, ok, receipt })
     return ok ? 'paid' : 'failed'
   }
@@ -134,7 +144,7 @@ export function makePay(env, fetcher) {
       const row = typeof checkout === 'string' && checkout.length < 100 ? await find(checkout) : undefined
       if (!row || row.user_id !== u.id) throw new Fail(404, 'Payment not found.')
       const state = row.status === 'pending' && row.mode === mode ? await settle(checkout) : row.status
-      return { state, paidUntil: state === 'paid' ? await proUntil(u.id) : 0 }
+      return { state, paidUntil: state === 'paid' ? await proUntil(u.id) : 0, ...(state === 'failed' && reasons.get(checkout) ? { reason: reasons.get(checkout) } : {}) }
     },
     async callback(body) {
       const c = body?.Body?.stkCallback

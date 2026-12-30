@@ -71,6 +71,13 @@ describe('M-Pesa', () => {
     expect((await post('/pay/check', 'owner', data)).data.state).toBe('paid')
     expect(logins).toBe(1)
   })
+  it('says why a payment failed', async () => {
+    answer = '1'
+    const { data } = await post('/pay/start', 'owner', { phone: '0712345678' })
+    const r = (await post('/pay/check', 'owner', data)).data
+    expect(r.state).toBe('failed')
+    expect(r.reason).toContain('balance')
+  })
   it('finds a missed confirmation when the page is opened again', async () => {
     answer = undefined
     await post('/pay/start', 'owner', { phone: '0712345678' })

@@ -16,4 +16,4 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
 }
 export const payStatus = () => post<PayStatus>('/pay/status')
 export const startPayment = (phone: string) => post<{ checkout: string }>('/pay/start', { phone })
-export const checkPayment = (checkout: string) => post<{ state: 'pending' | 'paid' | 'failed'; paidUntil: number }>('/pay/check', { checkout })
+export const checkPayment = (checkout: string) => post<{ state: 'pending' | 'paid' | 'failed'; paidUntil: number; reason?: string }>('/pay/check', { checkout })

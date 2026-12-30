@@ -28,7 +28,7 @@ export default function Pro() {
         // A single failed check is not a failed payment, so keep asking.
         const r = await checkPayment(checkout).catch(() => undefined)
         if (r?.state === 'paid') { setDone('Payment received. You’re on Pro.'); await load(); return }
-        if (r?.state === 'failed') throw new Error('The payment didn’t go through. You can try again.')
+        if (r?.state === 'failed') throw new Error(`${r.reason || 'The payment didn’t go through.'} You can try again.`)
       }
       setError('We haven’t received a confirmation yet. If M-Pesa took your money, don’t pay again: reopen this page in a few minutes, or contact us.')
     } catch (err) { setError(message(err)) } finally { setBusy('') }
