@@ -46,11 +46,11 @@ function Editor({ project, refresh }: StudioProps) {
       <p className="text-xs text-slate-500">Fill in the name and offer first. These details are sent to the AI provider.</p>
       {status && <p role="status" className="text-emerald-300">{status}</p>}
       <ErrorNote text={error || saveError} />
-      {!!c.ideas?.length && <section aria-label="Post ideas" className="space-y-2">{c.ideas.map((p, i) => <div key={i} className="rounded-xl border border-white/10 p-3"><p className="text-xs font-semibold text-violet-300">{p.platform}</p><p className="whitespace-pre-line">{p.caption}</p><p className="text-slate-400">{p.hashtags}</p></div>)}</section>}
+      {!!c.ideas?.length && <section aria-label="Post ideas" className="space-y-2">{c.ideas.map((p, i) => <div key={i} className="rounded-xl border border-white/10 p-3"><p className="text-xs font-semibold text-violet-300">{p.platform}</p>{p.shoot && <p className="mb-1 text-slate-400">What to film: {p.shoot}</p>}<p className="whitespace-pre-line">{p.caption}</p><p className="text-slate-400">{p.hashtags}</p></div>)}</section>}
       <button type="button" className="btn w-full" onClick={() => act(async () => {
         const blob = await makePdf([{ text: c.name, bold: true, size: 20, gap: 12 }, ...QUESTIONS.flatMap(([k, label]) => [{ text: label, bold: true }, { text: c[k] || '-', gap: 8 }]),
           { text: 'Channels', bold: true }, { text: c.channels.join(', '), gap: 8 }, { text: `Budget: ${money(c.budget)}` }, { text: `Dates: ${c.start} to ${c.end}`, gap: 8 },
-          ...(c.ideas?.length ? [{ text: 'Post ideas', bold: true }, ...c.ideas.map(p => ({ text: `${p.platform}: ${p.caption} ${p.hashtags}`, gap: 8 }))] : [])])
+          ...(c.ideas?.length ? [{ text: 'Post ideas', bold: true }, ...c.ideas.map(p => ({ text: `${p.platform}: ${p.shoot ? `(What to film: ${p.shoot}) ` : ''}${p.caption} ${p.hashtags}`, gap: 8 }))] : [])])
         setOut({ blob, name: `${fileStem(c.name)}-plan.pdf` })
       })}>Create plan PDF</button>
       <button type="button" className="btn w-full" onClick={() => act(async () => {

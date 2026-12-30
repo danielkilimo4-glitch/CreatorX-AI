@@ -8,7 +8,7 @@ const id = () => String(n++)
 describe('AI campaign plan', () => {
   it('reads a fenced reply and keeps only the chosen channels', () => {
     const plan = readPlan('```json\n{"goal":"g","posts":[{"platform":"tiktok","caption":"a","hashtags":["#x","#y"]},{"platform":"Snapchat","caption":"b"},{"caption":""}]}\n```', c.channels)
-    expect(plan.ideas).toEqual([{ platform: 'TikTok', caption: 'a', hashtags: '#x #y' }, { platform: 'Facebook', caption: 'b', hashtags: '' }])
+    expect(plan.ideas).toEqual([{ platform: 'TikTok', caption: 'a', hashtags: '#x #y', shoot: '' }, { platform: 'Facebook', caption: 'b', hashtags: '', shoot: '' }])
     expect(plan.audience).toBe('')
   })
   it('rejects prose and empty plans', () => {

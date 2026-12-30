@@ -1,8 +1,8 @@
 export interface Item { description: string; qty: number; price: number }
 export interface Invoice { kind: 'Invoice' | 'Quotation'; number: string; date: string; from: string; client: string; items: Item[]; vat: number; notes: string }
-export interface Post { id: string; date: string; platform: string; caption: string; hashtags: string; status: 'Idea' | 'Draft' | 'Ready' | 'Posted' }
+export interface Post { id: string; date: string; platform: string; caption: string; hashtags: string; shoot?: string; status: 'Idea' | 'Draft' | 'Ready' | 'Posted' }
 export interface Campaign { name: string; goal: string; audience: string; offer: string; message: string; channels: string[]; budget: number; start: string; end: string; ideas?: Idea[] }
-export interface Idea { platform: string; caption: string; hashtags: string }
+export interface Idea { platform: string; caption: string; hashtags: string; shoot?: string }
 
 export const PLATFORMS = ['TikTok', 'Instagram', 'Facebook', 'YouTube', 'LinkedIn', 'X']
 const cents = (n: number) => Math.round(n * 100) / 100
@@ -24,7 +24,7 @@ export function readPlan(text: string, channels: string[]) {
   const str = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 2000) : '')
   const ideas: Idea[] = (Array.isArray(data?.posts) ? data.posts : []).slice(0, 12).map((p: any, i: number) => ({
     platform: channels.find(c => c.toLowerCase() === str(p?.platform).toLowerCase()) ?? channels[i % channels.length],
-    caption: str(p?.caption), hashtags: Array.isArray(p?.hashtags) ? p.hashtags.map(str).join(' ') : str(p?.hashtags),
+    shoot: str(p?.shoot), caption: str(p?.caption), hashtags: Array.isArray(p?.hashtags) ? p.hashtags.map(str).join(' ') : str(p?.hashtags),
   })).filter((p: Idea) => p.caption)
   if (!ideas.length) throw new Error('The AI reply had no post ideas. Tap the button to try again.')
   return { goal: str(data.goal), audience: str(data.audience), message: str(data.message), ideas }
@@ -34,9 +34,9 @@ export function readPlan(text: string, channels: string[]) {
 export function campaignPosts(c: Campaign, id: () => string): Post[] {
   const start = Date.parse(c.start), span = Math.max(0, Date.parse(c.end) - start)
   const used = (c.ideas ?? []).filter(x => c.channels.includes(x.platform))
-  const ideas = used.length ? used : c.channels.map(platform => ({ platform, hashtags: '', caption: `${c.name}: ${c.message || c.offer}`.trim() }))
-  return ideas.map(({ platform, caption, hashtags }, i) => ({
-    id: id(), platform, caption, hashtags, status: 'Idea',
+  const ideas: Idea[] = used.length ? used : c.channels.map(platform => ({ platform, hashtags: '', caption: `${c.name}: ${c.message || c.offer}`.trim() }))
+  return ideas.map(({ platform, caption, hashtags, shoot }, i) => ({
+    id: id(), platform, caption, hashtags, ...(shoot ? { shoot } : {}), status: 'Idea',
     date: new Date(start + (ideas.length > 1 ? span * i / (ideas.length - 1) : 0)).toISOString().slice(0, 10),
   }))
 }

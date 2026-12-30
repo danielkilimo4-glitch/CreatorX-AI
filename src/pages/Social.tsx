@@ -27,7 +27,7 @@ function Editor({ project }: StudioProps) {
     <div className="space-y-3 text-sm">
       <div className="grid grid-cols-2 gap-2">
         <button type="button" className="btn btn-primary" onClick={() => setPosts(v => [...v, { id: uid(), date: today(), platform: 'TikTok', caption: '', hashtags: '', status: 'Idea' }])}>Add post</button>
-        <button type="button" className="btn" disabled={!posts.length} onClick={() => download(new Blob([toCsv([['Date', 'Platform', 'Status', 'Caption', 'Hashtags'], ...sorted.map(p => [p.date, p.platform, p.status, p.caption, p.hashtags])])], { type: 'text/csv' }), `${fileStem(project.name)}-calendar.csv`)}>Export CSV</button>
+        <button type="button" className="btn" disabled={!posts.length} onClick={() => download(new Blob([toCsv([['Date', 'Platform', 'Status', 'Caption', 'Hashtags', 'What to film'], ...sorted.map(p => [p.date, p.platform, p.status, p.caption, p.hashtags, p.shoot ?? ''])])], { type: 'text/csv' }), `${fileStem(project.name)}-calendar.csv`)}>Export CSV</button>
       </div>
       <p className="text-slate-400">Type an idea and tap Write with AI (your idea is sent to the AI provider). Post from each app. Nothing is published or scheduled automatically.</p>
       <ErrorNote text={error || saveError} />
@@ -35,6 +35,7 @@ function Editor({ project }: StudioProps) {
       {sorted.map((p, i) => <div key={p.id} className="card grid grid-cols-2 gap-2">
         <label>Date<input type="date" className="field" value={p.date} onChange={e => set(p.id, { date: e.target.value })} /></label>
         <label>Platform<select className="field" value={p.platform} onChange={e => set(p.id, { platform: e.target.value })}>{PLATFORMS.map(x => <option key={x}>{x}</option>)}</select></label>
+        {p.shoot && <p className="col-span-2 text-slate-400">What to film: {p.shoot}</p>}
         <textarea className="field col-span-2" rows={3} aria-label={`Post ${i + 1} caption`} placeholder="Caption or idea" value={p.caption} onChange={e => set(p.id, { caption: e.target.value })} />
         <input className="field col-span-2" aria-label={`Post ${i + 1} hashtags`} placeholder="#hashtags" value={p.hashtags} onChange={e => set(p.id, { hashtags: e.target.value })} />
         <select className="field col-span-2" aria-label={`Post ${i + 1} status`} value={p.status} onChange={e => set(p.id, { status: e.target.value as Post['status'] })}><option>Idea</option><option>Draft</option><option>Ready</option><option value="Posted">Posted (marked by you)</option></select>

@@ -21,7 +21,7 @@ Be a proactive creative partner: when a request is clear, deliver a finished dra
 export function writingPrompt(i) {
   const s = (v, max = 200) => String(v ?? '').slice(0, max)
   if (i.kind === 'campaign') return [
-    { role: 'system', content: 'You plan social media campaigns for small businesses in Kenya. Reply with JSON only, no code fences: {"goal":"","audience":"","message":"","posts":[{"platform":"","caption":"","hashtags":""}]}. goal, audience and message are one short sentence each. Give 6 posts that build from awareness to buying, using only the listed platforms. For video platforms the caption starts with the hook to say or show. Never invent prices, discounts, statistics, testimonials or facts; use [brackets] for anything the owner must fill in.' },
+    { role: 'system', content: 'You plan social media campaigns for small businesses in Kenya. Reply with JSON only, no code fences: {"goal":"","audience":"","message":"","posts":[{"platform":"","shoot":"","caption":"","hashtags":""}]}. goal, audience and message are one short sentence each. Give 6 posts that build from awareness to buying, using only the listed platforms. shoot is a short instruction to the owner on what to photograph or film. caption is only the finished words followers will read, ready to paste: no instructions, no labels such as Hook or Caption, no hashtags, and it opens with an attention-grabbing line. Never invent prices, discounts, statistics, testimonials or facts; use [brackets] for anything the owner must fill in.' },
     { role: 'user', content: `Write in ${i.language === 'Kiswahili' ? 'Kiswahili' : 'English'}.\nCampaign: ${s(i.topic)}\nPlatforms: ${s(i.platform)}\n${s(i.text, 3000)}` },
   ]
   return [
