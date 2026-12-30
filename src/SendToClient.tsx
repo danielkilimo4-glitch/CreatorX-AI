@@ -36,5 +36,6 @@ export default function SendToClient({ blob, title, summary }: { blob: Blob; tit
       </div>
       : <p>To send a link, first <a className="underline" href="#/account">sign in or create a free account</a>.</p>)}
     <ErrorNote text={error} />
+    {/upgrade to Pro/.test(error) && <div className="mt-2 grid grid-cols-2 gap-2"><a className="btn" href="#/links">My links</a><a className="btn" href="#/pro">See Pro</a></div>}
   </div>
 }

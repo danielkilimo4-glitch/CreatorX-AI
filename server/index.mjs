@@ -178,7 +178,7 @@ export function makeServer(env = process.env, fetcher = fetch) {
       if (!key && path !== '/image') throw new Fail(503, 'AI isn’t switched on yet.')
       // Render puts the visitor's address first. A forged header can dodge the per-person limit, not the daily total.
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim()
-      const over = await isPro(req) ? limited(ip, path, perMinute, proPerDay) : limited(ip, path, perMinute, perDay, pay.ready ? allDay - reserve : allDay)
+      const over = await isPro(req) ? limited(ip, path, perMinute, proPerDay) : limited(ip, path, perMinute, perDay, pay.ready && pay.mode === 'live' ? allDay - reserve : allDay)
       if (over) throw new Fail(429, over)
       send(200, await route(req))
     } catch (e) {

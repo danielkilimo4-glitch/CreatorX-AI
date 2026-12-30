@@ -31,7 +31,7 @@ async function fake(url: string, init: any = {}) {
   return reply({}, 404)
 }
 
-const env = { MPESA_KEY: 'k', MPESA_SECRET: 's', MPESA_SHORTCODE: '174379', MPESA_PASSKEY: 'p', MPESA_TEST_EMAIL: 'owner@x.ke', PAY_DB_SECRET: 'dbs', PUBLIC_URL: 'https://api.test', ALLOWED_ORIGINS: 'http://app' }
+const env = { PAY_CHECK_GAP_MS: '0', MPESA_KEY: 'k', MPESA_SECRET: 's', MPESA_SHORTCODE: '174379', MPESA_PASSKEY: 'p', MPESA_TEST_EMAIL: 'owner@x.ke', PAY_DB_SECRET: 'dbs', PUBLIC_URL: 'https://api.test', ALLOWED_ORIGINS: 'http://app' }
 const server = makeServer(env, fake as typeof fetch)
 let base = ''
 beforeAll(() => new Promise<void>(r => server.listen(0, () => { base = `http://localhost:${server.address().port}`; r() })))

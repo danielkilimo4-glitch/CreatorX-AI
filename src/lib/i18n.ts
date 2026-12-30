@@ -265,7 +265,32 @@ Sign out|Toka
 Delete account|Futa akaunti
 Search files|Tafuta faili
 Search projects|Tafuta miradi
-All types|Aina zote`
+All types|Aina zote
+Client Links|Viungo vya Wateja
+Go Pro|Jiunge na Pro
+Send work to clients for approval.|Tuma kazi kwa wateja waidhinishe.
+Send to client for approval|Tuma kwa mteja aidhinishe
+Create link|Unda kiungo
+Creating link…|Inaunda kiungo…
+Copy link|Nakili kiungo
+Send on WhatsApp|Tuma kwa WhatsApp
+Link copied.|Kiungo kimenakiliwa.
+See your client’s answer|Ona jibu la mteja
+My links|Viungo vyangu
+See Pro|Ona Pro
+Posters and invoices you sent for approval.|Mabango na ankara ulizotuma ziidhinishwe.
+Check for answers|Angalia majibu
+Waiting for the client|Inasubiri mteja
+Approved|Imeidhinishwa
+Changes requested|Mabadiliko yameombwa
+Expired|Muda umeisha
+Comment|Maoni
+Ask for changes|Omba mabadiliko
+Download the PDF|Pakua PDF
+Download the picture|Pakua picha
+M-Pesa phone number|Namba ya simu ya M-Pesa
+Pay KES 150 with M-Pesa|Lipa KES 150 kwa M-Pesa
+KES 150 for 30 days.|KES 150 kwa siku 30.`
 
 const SW = new Map(PAIRS.split('\n').map(l => l.split('|') as [string, string]))
 export const translate = (text: string) => {

@@ -51,11 +51,13 @@ export function makePay(env, fetcher) {
   }
 
   // Safaricom hands out a token for an hour and blocks servers that ask too often, so keep it.
-  let token = '', expires = 0
+  let token = '', expires = 0, blockedUntil = 0
   async function login() {
     if (token && Date.now() < expires) return token
+    // After a refusal, leave Safaricom alone for a minute so a block can clear.
+    if (Date.now() < blockedUntil) throw new Fail(502, 'M-Pesa is busy. Wait a few minutes and try again.')
     const t = await call(`${api}/oauth/v1/generate?grant_type=client_credentials`, { headers: { authorization: 'Basic ' + Buffer.from(`${key}:${secret}`).toString('base64') } })
-    if (!t.data?.access_token) { console.error('daraja login status', t.status); throw new Fail(502, 'M-Pesa is busy. Wait a few minutes and try again.') }
+    if (!t.data?.access_token) { blockedUntil = Date.now() + gap * 6; console.error('daraja login status', t.status); throw new Fail(502, 'M-Pesa is busy. Wait a few minutes and try again.') }
     token = t.data.access_token
     expires = Date.now() + 50 * 60_000
     return token
@@ -81,8 +83,15 @@ export function makePay(env, fetcher) {
     return t > Date.now() ? t : 0
   }
 
+  const gap = env.PAY_CHECK_GAP_MS === undefined ? 10_000 : Number(env.PAY_CHECK_GAP_MS)
+  const asked = new Map()
+
   /** Asks Safaricom directly, so a forged callback can't unlock anything. */
-  async function settle(checkout, receipt = '') {
+  async function settle(checkout, receipt = '', now = false) {
+    // Repeated taps or reloads mustn't flood Safaricom.
+    if (!now && Date.now() - (asked.get(checkout) || 0) < gap) return 'pending'
+    if (asked.size > 500) asked.clear()
+    asked.set(checkout, Date.now())
     const r = await daraja('/mpesa/stkpushquery/v1/query', { CheckoutRequestID: checkout })
     const result = r.data?.ResultCode
     // 4999 means Safaricom is still waiting for the person to answer the prompt.
@@ -133,7 +142,7 @@ export function makePay(env, fetcher) {
       const row = await find(c.CheckoutRequestID)
       if (row?.status !== 'pending' || row.mode !== mode) return
       const receipt = c.CallbackMetadata?.Item?.find(i => i.Name === 'MpesaReceiptNumber')?.Value
-      await settle(c.CheckoutRequestID, String(receipt || '').slice(0, 20))
+      await settle(c.CheckoutRequestID, String(receipt || '').slice(0, 20), true)
     },
   }
 }
