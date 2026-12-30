@@ -11,6 +11,7 @@ makeServer({ MPESA_KEY: 'k', MPESA_SECRET: 's', MPESA_SHORTCODE: '174379', MPESA
   if (path.endsWith('/rpc/pay_add')) { row = { user_id: 'user1', mode: 'sandbox', status: 'pending' }; return reply(null) }
   if (path.endsWith('/rpc/pay_find')) return reply([row])
   if (path.endsWith('/rpc/pay_finish')) { paid = true; row.status = 'paid'; return reply(null) }
+  if (path.endsWith('/rpc/pay_waiting')) return reply(null)
   if (path.endsWith('/rpc/pay_pro_until')) return reply(paid ? '2027-01-29T10:00:00Z' : null)
   return reply({}, 404)
 }).listen(8787)

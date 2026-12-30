@@ -89,7 +89,7 @@ try:
         expect(a.get_by_role('alert')).to_contain_text('Safaricom number')
         a.get_by_label('M-Pesa phone number').fill('0712 345 678'); a.get_by_role('button', name='Pay KES 150 with M-Pesa').click()
         expect(a.get_by_text('enter your M-Pesa PIN')).to_be_visible()
-        expect(a.get_by_text('Payment received')).to_be_visible(timeout=40000); expect(a.get_by_text('on Pro until')).to_be_visible(); fits(a)
+        expect(a.get_by_text('Payment received')).to_be_visible(timeout=60000); expect(a.get_by_text('on Pro until')).to_be_visible(); fits(a)
         a.screenshot(path='/tmp/pro.png', full_page=True)
         print('PASS pay for Pro', flush=True)
         assert not errors, errors

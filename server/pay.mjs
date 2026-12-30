@@ -50,14 +50,26 @@ export function makePay(env, fetcher) {
     return r.data
   }
 
-  async function daraja(path, body) {
+  // Safaricom hands out a token for an hour and blocks servers that ask too often, so keep it.
+  let token = '', expires = 0
+  async function login() {
+    if (token && Date.now() < expires) return token
     const t = await call(`${api}/oauth/v1/generate?grant_type=client_credentials`, { headers: { authorization: 'Basic ' + Buffer.from(`${key}:${secret}`).toString('base64') } })
-    if (!t.data?.access_token) { console.error('daraja login status', t.status); throw new Fail(502, 'M-Pesa isn’t answering. The site owner may need to check the keys.') }
+    if (!t.data?.access_token) { console.error('daraja login status', t.status); throw new Fail(502, 'M-Pesa is busy. Wait a few minutes and try again.') }
+    token = t.data.access_token
+    expires = Date.now() + 50 * 60_000
+    return token
+  }
+
+  async function daraja(path, body) {
+    const access = await login()
     const Timestamp = stamp(Date.now())
-    return call(api + path, {
-      method: 'POST', headers: { authorization: `Bearer ${t.data.access_token}`, 'content-type': 'application/json' },
+    const r = await call(api + path, {
+      method: 'POST', headers: { authorization: `Bearer ${access}`, 'content-type': 'application/json' },
       body: JSON.stringify({ BusinessShortCode: code, Password: Buffer.from(code + passkey + Timestamp).toString('base64'), Timestamp, ...body }),
     })
+    if (r.status === 401) token = ''
+    return r
   }
 
   /** Test-mode payments move no money, so only the owner's test account may use them. */
@@ -85,7 +97,16 @@ export function makePay(env, fetcher) {
 
   return {
     ready, mode, hook, user, proUntil,
-    async status(u) { return { enabled: allowed(u), mode, price: PRICE, paidUntil: await proUntil(u.id) } },
+    async status(u) {
+      // A payment whose confirmation was missed is checked again whenever the page is opened.
+      if (allowed(u)) {
+        try {
+          const waiting = await rpc('pay_waiting', { uid: u.id, mode })
+          if (waiting) await settle(waiting)
+        } catch { /* still waiting; the next visit tries again */ }
+      }
+      return { enabled: allowed(u), mode, price: PRICE, paidUntil: await proUntil(u.id) }
+    },
     async start(u, phone) {
       if (!allowed(u)) throw new Fail(503, 'M-Pesa payments aren’t switched on yet.')
       const from = msisdn(phone)

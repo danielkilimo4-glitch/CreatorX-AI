@@ -23,8 +23,8 @@ export default function Pro() {
     try {
       const { checkout } = await startPayment(phone)
       setBusy('Check your phone and enter your M-Pesa PIN…')
-      for (let i = 0; i < 20 && alive.current; i++) {
-        await new Promise(r => setTimeout(r, 6000))
+      for (let i = 0; i < 10 && alive.current; i++) {
+        await new Promise(r => setTimeout(r, 12_000))
         // A single failed check is not a failed payment, so keep asking.
         const r = await checkPayment(checkout).catch(() => undefined)
         if (r?.state === 'paid') { setDone('Payment received. You’re on Pro.'); await load(); return }

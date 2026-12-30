@@ -5,7 +5,7 @@ import { makeServer } from '../server/index.mjs'
 import { msisdn } from '../server/pay.mjs'
 
 const payments = new Map<string, any>(), pro = new Map<string, string>()
-let answer: string | undefined, sent: any
+let answer: string | undefined, sent: any, logins = 0
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 async function fake(url: string, init: any = {}) {
   const u = new URL(url), body = init.body ? JSON.parse(init.body) : undefined
@@ -13,13 +13,14 @@ async function fake(url: string, init: any = {}) {
     const who = init.headers.authorization.slice(7)
     return reply({ id: who, email: `${who}@x.ke` })
   }
-  if (u.pathname === '/oauth/v1/generate') return reply({ access_token: 't' })
+  if (u.pathname === '/oauth/v1/generate' && ++logins) return reply({ access_token: 't' })
   if (u.pathname.endsWith('/processrequest')) { sent = body; return reply({ CheckoutRequestID: 'ws_' + (payments.size + 1) }) }
   if (u.pathname.endsWith('/query')) return answer === undefined ? reply({ errorCode: '500.001.1001' }, 500) : reply({ ResultCode: answer })
   const rpc = u.pathname.split('/rpc/')[1]
   if (rpc && body.secret !== 'dbs') return reply({}, 401)
   if (rpc === 'pay_add') { payments.set(body.checkout, { user_id: body.uid, mode: body.mode, status: 'pending' }); return reply(null) }
   if (rpc === 'pay_find') { const p = payments.get(body.checkout); return reply(p ? [p] : []) }
+  if (rpc === 'pay_waiting') return reply([...payments].find(([, p]) => p.user_id === body.uid && p.status === 'pending')?.[0] ?? null)
   if (rpc === 'pay_pro_until') return reply(pro.get(body.uid) ?? null)
   if (rpc === 'pay_finish') {
     const p = payments.get(body.checkout)
@@ -68,5 +69,14 @@ describe('M-Pesa', () => {
     await post(hook, '', forged, '')
     expect(pro.has('owner')).toBe(true)
     expect((await post('/pay/check', 'owner', data)).data.state).toBe('paid')
+    expect(logins).toBe(1)
+  })
+  it('finds a missed confirmation when the page is opened again', async () => {
+    answer = undefined
+    await post('/pay/start', 'owner', { phone: '0712345678' })
+    pro.clear()
+    expect((await post('/pay/status', 'owner')).data.paidUntil).toBe(0)
+    answer = '0'
+    expect((await post('/pay/status', 'owner')).data.paidUntil).toBeGreaterThan(Date.now())
   })
 })
