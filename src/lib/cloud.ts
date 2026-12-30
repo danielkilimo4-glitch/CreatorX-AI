@@ -15,10 +15,10 @@ export const maybeSignedIn = () => !!read(SESSION)
 export const lastSync = () => Number(read(LAST)) || 0
 
 let client: Promise<SupabaseClient> | undefined
-function supabase() {
+export function supabase() {
   return (client ??= import('@supabase/supabase-js').then(m => m.createClient(__SUPABASE_URL__, KEY, { auth: { storageKey: SESSION, detectSessionInUrl: false } })))
 }
-function fail(error: { message: string } | null) {
+export function fail(error: { message: string } | null) {
   if (!error) return
   if (/fetch/i.test(error.message)) throw new Error('Couldn’t reach the account server. Check your internet.')
   throw new Error(error.message)

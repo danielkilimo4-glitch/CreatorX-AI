@@ -9,7 +9,7 @@ import { Tasks, Notes } from './Tasks'
 
 function Editor({ project, refresh }: StudioProps) {
   const [inv, setInv, saveError] = useProjectData<Invoice>(project, 'invoice', () => ({ kind: 'Invoice', number: '001', date: today(), from: loadBrand().name || loadSettings().business, client: '', items: [{ description: '', qty: 1, price: 0 }], vat: 0, notes: '' }))
-  const [out, setOut] = useState<{ blob: Blob; name: string }>()
+  const [out, setOut] = useState<{ blob: Blob; name: string; title: string; summary: string }>()
   const [error, setError] = useState('')
   const set = (p: Partial<Invoice>) => { setInv(v => ({ ...v, ...p })); setOut(undefined); setError('') }
   const item = (i: number, p: Partial<Invoice['items'][number]>) => set({ items: inv.items.map((x, n) => n === i ? { ...x, ...p } : x) })
@@ -32,7 +32,8 @@ function Editor({ project, refresh }: StudioProps) {
         { text: inv.notes },
         ...(brand.phone ? [{ text: brand.phone }] : []),
       ])
-      setOut({ blob, name: `${inv.kind}-${fileStem(inv.number)}.pdf` })
+      setOut({ blob, name: `${inv.kind}-${fileStem(inv.number)}.pdf`, title: `${inv.kind} ${inv.number} from ${inv.from}`,
+        summary: [`For ${inv.client} · ${inv.date}`, ...inv.items.map(i => `${i.description} (${i.qty} × ${money(i.price)})`), ...(inv.vat ? [`VAT ${inv.vat}%: ${money(sum.tax)}`] : []), `TOTAL: ${money(sum.total)}`, inv.notes].filter(Boolean).join('\n') })
     } catch (e) { setError(message(e)) }
   }
   return (

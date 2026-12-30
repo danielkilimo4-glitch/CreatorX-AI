@@ -10,6 +10,10 @@ const SECTIONS: [string, string[]][] = [
     'Media files and video edits are not uploaded. Accounts and cloud data are held by Supabase in Germany. Each account can only reach its own projects; the site owner can access the database to run the service.',
     'You can delete your account and cloud copy on the Account page.',
   ]],
+  ['Client approval links', [
+    'Only when you tap “Create link”, a copy of that one poster, invoice or quotation is uploaded to Supabase in Germany. Anyone who has the link can see it, so send it only to your client.',
+    'Your client’s name and comment are saved so you can read them. Links stop working after 30 days. Delete them any time on the Client Links page; deleting your account removes them all.',
+  ]],
   ['What is sent when you use AI', [
     'Daniel: your messages, the chat so far, which screen you are on, and results of actions you approve.',
     'Write with AI: your topic, platform, audience, tone and the text in the box.',

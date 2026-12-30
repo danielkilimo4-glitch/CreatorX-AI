@@ -1,3 +1,5 @@
+import SendToClient from './SendToClient'
+import { canShare } from './lib/share'
 /** Shared pieces for studios: choosing a project, and saving per-project data and output files. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { addFile, createProject, getProject, listFiles, listProjects, saveData, type FileMeta, type Project, type ProjectType } from './lib/db'
@@ -79,7 +81,7 @@ export function useProjectData<T>(project: Project, key: string, initial: () => 
 }
 
 /** Download a finished file, or keep it in the project. */
-export function Output({ blob, name, project, refresh }: { blob: Blob; name: string } & Pick<StudioProps, 'project' | 'refresh'>) {
+export function Output({ blob, name, project, refresh, title, summary }: { blob: Blob; name: string; title?: string; summary?: string } & Pick<StudioProps, 'project' | 'refresh'>) {
   const [status, setStatus] = useState('')
   return (
     <div className="mt-3">
@@ -92,6 +94,7 @@ export function Output({ blob, name, project, refresh }: { blob: Blob; name: str
         }}>Save to project</button>
       </div>
       {status && <p role="status" className="mt-2 text-sm text-emerald-300">{status}</p>}
+      {canShare(blob) && <SendToClient key={name + blob.size} blob={blob} title={title || name} summary={summary} />}
     </div>
   )
 }

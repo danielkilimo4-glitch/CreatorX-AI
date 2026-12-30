@@ -41,7 +41,7 @@ try:
         pg.goto(URL); expect(pg.get_by_role('link', name='Start from a template')).to_be_visible(); fits(); pg.screenshot(path='docs/home.png', full_page=True); print('PASS home', flush=True)
         pg.get_by_role('button', name='Kiswahili').click(); expect(pg.get_by_role('link', name='Anza na kiolezo')).to_be_visible(); fits()
         pg.goto(URL + '#/templates'); expect(pg.get_by_role('heading', name='Violezo')).to_be_visible(); fits()
-        pg.goto(URL + '#/writing'); pg.get_by_role('button', name='Mpya', exact=True).click()
+        pg.goto(URL + '#/writing'); pg.get_by_role('button', name='Mpya', exact=True).click(); expect(pg.locator('textarea')).to_have_value('')
         pg.locator('select').nth(1).select_option('Email'); expect(pg.locator('select').nth(1)).to_have_value('Email'); fits()
         pg.goto(URL + '#/video'); pg.get_by_role('button', name='Video mpya').click(); expect(pg.get_by_role('tab', name='Hariri')).to_be_visible(); fits(); pg.screenshot(path='docs/sw.png')
         pg.goto(URL + '#/settings'); pg.get_by_test_id('ui-language').select_option('en'); pg.get_by_role('button', name='Hifadhi mipangilio').click()
