@@ -2,6 +2,7 @@
 // No dependencies. Works with any OpenAI-compatible provider. Nothing is stored or logged.
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
+import { Fail, makePay } from './pay.mjs'
 import { systemPrompt, TOOLS, writingPrompt } from './prompts.mjs'
 
 const MB = 1024 * 1024
@@ -17,17 +18,42 @@ export function makeServer(env = process.env, fetcher = fetch) {
   const cfAccount = (env.CF_ACCOUNT_ID || '').trim(), cfToken = (env.CF_API_TOKEN || '').trim()
   const perMinute = Number(env.LIMIT_PER_MINUTE) || 10, perDay = Number(env.LIMIT_PER_DAY) || 40, allDay = Number(env.LIMIT_ALL_DAY) || 95
   const hits = new Map(), totals = new Map(); let day = ''
+  const pay = makePay(env, fetcher), pros = new Map()
+  // Pro members get more each day, and a slice of the shared allowance is held back for them.
+  const proPerDay = Number(env.LIMIT_PER_DAY_PRO) || 90, reserve = env.LIMIT_PRO_RESERVE === undefined ? 20 : Number(env.LIMIT_PRO_RESERVE)
+
+  async function isPro(req) {
+    const auth = req.headers.authorization
+    if (!pay.ready || !auth) return false
+    const known = pros.get(auth)
+    if (known && Date.now() - known.at < 600_000) return known.pro
+    let pro = false
+    try { const u = await pay.user(req); pro = !!u && await pay.proUntil(u.id) > 0 } catch { /* treat as free */ }
+    if (pros.size > 500) pros.clear()
+    pros.set(auth, { pro, at: Date.now() })
+    return pro
+  }
+  const signedIn = async req => {
+    const u = await pay.user(req)
+    if (!u) throw new Fail(401, 'Sign in first.')
+    return u
+  }
+  const payRoutes = {
+    '/pay/status': async req => pay.status(await signedIn(req)),
+    '/pay/start': async req => { const u = await signedIn(req); const over = limited(u.id, '/pay/start', 3, 10, 500); if (over) throw new Fail(429, over); return pay.start(u, (await json(req)).phone) },
+    '/pay/check': async req => pay.check(await signedIn(req), (await json(req)).checkout),
+  }
 
   /** Returns a message when the caller is over a limit. */
-  function limited(ip, kind) {
+  function limited(ip, kind, minute = perMinute, daily = perDay, shared = allDay) {
     const now = Date.now(), today = new Date(now).toISOString().slice(0, 10)
     if (today !== day) { day = today; totals.clear(); hits.clear() }
     const id = `${kind} ${ip}`, total = totals.get(kind) || 0
     const h = hits.get(id) || { count: 0, recent: [] }
     h.recent = h.recent.filter(t => now - t < 60_000)
-    if (total >= allDay) return 'The free AI allowance for today is used up. Try again tomorrow.'
-    if (h.count >= perDay) return 'You’ve reached today’s AI limit. Try again tomorrow.'
-    if (h.recent.length >= perMinute) return 'Too many requests. Wait a minute and try again.'
+    if (total >= shared) return 'The free AI allowance for today is used up. Try again tomorrow.'
+    if (h.count >= daily) return 'You’ve reached today’s AI limit. Try again tomorrow.'
+    if (h.recent.length >= minute) return 'Too many requests. Wait a minute and try again.'
     h.count++; h.recent.push(now); hits.set(id, h); totals.set(kind, total + 1)
   }
 
@@ -133,16 +159,26 @@ export function makeServer(env = process.env, fetcher = fetch) {
     const path = req.url.split('?')[0]
     try {
       if (req.method === 'OPTIONS') {
-        res.writeHead(allowed ? 204 : 403, allowed ? { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET,POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400', vary: 'Origin' } : {})
+        res.writeHead(allowed ? 204 : 403, allowed ? { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET,POST', 'access-control-allow-headers': 'content-type,authorization', 'access-control-max-age': '86400', vary: 'Origin' } : {})
         return res.end()
       }
-      if (req.method === 'GET' && (path === '/health' || path === '/')) return send(200, { ok: true, ai: !!key, voice: !!key, image: !!(cfToken && cfAccount) })
+      if (req.method === 'GET' && (path === '/health' || path === '/')) return send(200, { ok: true, ai: !!key, voice: !!key, image: !!(cfToken && cfAccount), ...(pay.ready ? { pay: pay.mode } : {}) })
+      // Safaricom calls this one itself, so it has a secret address instead of an origin check.
+      if (req.method === 'POST' && path === `/pay/callback/${pay.hook}`) {
+        await pay.callback(await json(req))
+        return send(200, { ResultCode: 0, ResultDesc: 'Accepted' })
+      }
+      if (req.method === 'POST' && Object.hasOwn(payRoutes, path)) {
+        if (!allowed) throw new Fail(403, 'This server only answers the CREATORX AI website.')
+        return send(200, await payRoutes[path](req))
+      }
       const route = req.method === 'POST' && Object.hasOwn(routes, path) && routes[path]
       if (!route) throw new Fail(404, 'Not found.')
       if (!allowed) throw new Fail(403, 'This server only answers the CREATORX AI website.')
       if (!key && path !== '/image') throw new Fail(503, 'AI isn’t switched on yet.')
       // Render puts the visitor's address first. A forged header can dodge the per-person limit, not the daily total.
-      const over = limited(String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim(), path)
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim()
+      const over = await isPro(req) ? limited(ip, path, perMinute, proPerDay) : limited(ip, path, perMinute, perDay, pay.ready ? allDay - reserve : allDay)
       if (over) throw new Fail(429, over)
       send(200, await route(req))
     } catch (e) {
@@ -151,8 +187,6 @@ export function makeServer(env = process.env, fetcher = fetch) {
     }
   })
 }
-
-class Fail extends Error { constructor(status, message) { super(message); this.status = status } }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT) || 8787

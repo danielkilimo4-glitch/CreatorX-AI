@@ -14,6 +14,10 @@ const SECTIONS: [string, string[]][] = [
     'Only when you tap “Create link”, a copy of that one poster, invoice or quotation is uploaded to Supabase in Germany. Anyone who has the link can see it, so send it only to your client.',
     'Your client’s name and comment are saved so you can read them. Links stop working after 30 days. Delete them any time on the Client Links page; deleting your account removes them all.',
   ]],
+  ['Paying for Pro', [
+    'When you pay, your phone number is sent to Safaricom to request the M-Pesa payment. We keep the last 3 digits, the amount, the M-Pesa receipt number, the date and your account. We never see your PIN.',
+    'Pro lasts 30 days and does not renew by itself. Payment records are kept for bookkeeping even if you delete your account. For a refund or a payment problem, contact us.',
+  ]],
   ['What is sent when you use AI', [
     'Daniel: your messages, the chat so far, which screen you are on, and results of actions you approve.',
     'Write with AI: your topic, platform, audience, tone and the text in the box.',

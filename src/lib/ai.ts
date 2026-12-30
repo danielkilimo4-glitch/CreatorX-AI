@@ -1,4 +1,5 @@
 /** Talks to our own AI server. The AI key lives there, never in this app. */
+import { accessToken, maybeSignedIn } from './cloud'
 import { joinWav } from './voice'
 declare const __AI_URL__: string
 
@@ -8,6 +9,11 @@ export type AiStatus = 'ready' | 'off' | 'offline'
 
 async function request<T>(path: string, init: RequestInit, timeout = 100_000): Promise<T> {
   let res: Response
+  // Signed-in people send their login so Pro members get the higher allowance.
+  if (init.method === 'POST' && maybeSignedIn()) {
+    const token = await accessToken().catch(() => undefined)
+    if (token) init = { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } }
+  }
   const signal = AbortSignal.any([AbortSignal.timeout(timeout), ...(init.signal ? [init.signal] : [])])
   try { res = await fetch(__AI_URL__ + path, { ...init, signal }) }
   catch {

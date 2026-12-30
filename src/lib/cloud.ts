@@ -24,6 +24,11 @@ export function fail(error: { message: string } | null) {
   throw new Error(error.message)
 }
 
+export async function accessToken() {
+  if (!maybeSignedIn()) return
+  return (await (await supabase()).auth.getSession()).data.session?.access_token
+}
+
 export async function currentUser() {
   const { data } = await (await supabase()).auth.getSession()
   return data.session?.user

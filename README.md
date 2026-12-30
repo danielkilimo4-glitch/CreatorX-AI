@@ -98,3 +98,7 @@ Without a key, Daniel runs in a basic rule-based mode and says so. Accounts and 
 
 ## Voice and image AI
 Voiceovers use the same `AI_API_KEY` (Groq Orpheus, English; accept the model terms once in the Groq console). AI pictures are optional: set `CF_ACCOUNT_ID` and `CF_API_TOKEN` (Cloudflare Workers AI) on the server.
+
+## M-Pesa (Pro plan)
+Set these on the API host, never in the app: `MPESA_KEY`, `MPESA_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `SUPABASE_SERVICE_KEY`, `MPESA_TEST_EMAIL`.
+Test mode is the default; only `MPESA_TEST_EMAIL` sees the pay button. To go live, set `MPESA_ENV=live` with the live values. For a Till, `MPESA_SHORTCODE` is the store/head office number and `MPESA_TILL` is the Till number.

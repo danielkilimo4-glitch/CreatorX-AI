@@ -1,6 +1,6 @@
 /** Single registry of app areas. Navigation and "planned" pages are generated from it;
  *  in Phase 3 each studio also registers its agent tools here. */
-import { LayoutDashboard, Bot, Clapperboard, Image, AudioLines, PenLine, Share2, Megaphone, FileText, FolderKanban, UserRound, Link2, LayoutTemplate, Palette, Library, Workflow, Settings, type LucideIcon } from 'lucide-react'
+import { LayoutDashboard, Bot, Clapperboard, Image, AudioLines, PenLine, Share2, Megaphone, FileText, FolderKanban, UserRound, Link2, Star, LayoutTemplate, Palette, Library, Workflow, Settings, type LucideIcon } from 'lucide-react'
 
 export interface Module { path: string; label: string; icon: LucideIcon; blurb?: string; phase?: number; summary?: string; planned?: string[]; needs?: string }
 
@@ -20,6 +20,7 @@ export const MODULES: Module[] = [
   { path: '/projects', label: 'Projects', icon: FolderKanban },
   { path: '/library', label: 'Library', icon: Library },
   { path: '/automations', label: 'Automations', icon: Workflow, phase: 5, summary: 'Chain tools into repeatable workflows.', planned: ['Manual and scheduled triggers', 'History and error handling', 'Approval checkpoints'], needs: 'A backend with a job queue.' },
+  { path: '/pro', label: 'Go Pro', icon: Star },
   { path: '/account', label: 'Account', icon: UserRound },
   { path: '/settings', label: 'Settings', icon: Settings },
 ]
