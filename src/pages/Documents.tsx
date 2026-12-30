@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { money, today, totals, type Invoice } from '../lib/business'
 import { makePdf } from '../lib/pdf'
 import { loadSettings } from '../lib/settings'
+import { loadBrand } from '../lib/brand'
 import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../studio'
 import { ErrorNote, message } from '../ui'
 import { Tasks, Notes } from './Tasks'
 
 function Editor({ project, refresh }: StudioProps) {
-  const [inv, setInv, saveError] = useProjectData<Invoice>(project, 'invoice', () => ({ kind: 'Invoice', number: '001', date: today(), from: loadSettings().business, client: '', items: [{ description: '', qty: 1, price: 0 }], vat: 0, notes: '' }))
+  const [inv, setInv, saveError] = useProjectData<Invoice>(project, 'invoice', () => ({ kind: 'Invoice', number: '001', date: today(), from: loadBrand().name || loadSettings().business, client: '', items: [{ description: '', qty: 1, price: 0 }], vat: 0, notes: '' }))
   const [out, setOut] = useState<{ blob: Blob; name: string }>()
   const [error, setError] = useState('')
   const set = (p: Partial<Invoice>) => { setInv(v => ({ ...v, ...p })); setOut(undefined); setError('') }
@@ -18,8 +19,10 @@ function Editor({ project, refresh }: StudioProps) {
     if (!inv.from.trim() || !inv.client.trim()) return setError('Enter your business name and the client.')
     if (inv.items.some(i => !i.description.trim() || i.qty <= 0)) return setError('Every item needs a description and a quantity.')
     try {
+      const brand = loadBrand()
       const blob = await makePdf([
-        { text: inv.kind.toUpperCase(), bold: true, size: 24, right: `No. ${inv.number}`, gap: 8 },
+        ...(brand.logo ? [{ text: '', image: brand.logo, gap: 12 }] : []),
+        { color: brand.name || brand.logo ? brand.color : undefined, text: inv.kind.toUpperCase(), bold: true, size: 24, right: `No. ${inv.number}`, gap: 8 },
         { text: inv.from, bold: true, size: 13, right: inv.date, gap: 16 },
         { text: inv.kind === 'Invoice' ? 'Bill to' : 'Prepared for', bold: true }, { text: inv.client, gap: 20 },
         ...inv.items.map(i => ({ text: `${i.description}  (${i.qty} × ${money(i.price)})`, right: money(totals([i], 0).total), gap: 6 })),
@@ -27,6 +30,7 @@ function Editor({ project, refresh }: StudioProps) {
         ...(inv.vat ? [{ text: `VAT ${inv.vat}%`, right: money(sum.tax) }] : []),
         { text: 'TOTAL', bold: true, size: 14, right: money(sum.total), gap: 20 },
         { text: inv.notes },
+        ...(brand.phone ? [{ text: brand.phone }] : []),
       ])
       setOut({ blob, name: `${inv.kind}-${fileStem(inv.number)}.pdf` })
     } catch (e) { setError(message(e)) }

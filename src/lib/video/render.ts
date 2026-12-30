@@ -1,4 +1,5 @@
 import { listFiles, readFile, type FileMeta } from '../db'
+import { loadBrand } from '../brand'
 import type { Engine } from './engine'
 import { captionCues, concatArgs, musicArgs, voiceArgs, offsetOf, outputSize, parseInfo, segmentArgs, segmentLength, type EditDoc, type TextStyle, type Info, type Overlay } from './build'
 
@@ -23,7 +24,7 @@ export async function textImage(text: string, W: number, H: number, scale: numbe
   lines.forEach((l, i) => {
     const y = pad + line * i + line / 2, width = Math.min(ctx.measureText(l).width, W * 0.92)
     if (style === 'box' || style === 'brand') {
-      ctx.fillStyle = style === 'box' ? 'rgba(0,0,0,.6)' : '#7c3aed'; ctx.fillRect((W - width) / 2 - pad, y - line / 2, width + pad * 2, line)
+      ctx.fillStyle = style === 'box' ? 'rgba(0,0,0,.6)' : loadBrand().color; ctx.fillRect((W - width) / 2 - pad, y - line / 2, width + pad * 2, line)
     } else { ctx.strokeStyle = '#000'; ctx.lineWidth = size * 0.18; ctx.lineJoin = 'round'; ctx.strokeText(l, W / 2, y, W * 0.92) }
     ctx.fillStyle = style === 'yellow' ? '#fde047' : '#fff'; ctx.fillText(l, W / 2, y, W * 0.92)
   })
@@ -66,7 +67,7 @@ export async function stickerImage(text: string, W: number, H: number, scale: nu
   ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   const x = canvas.width / 2, y = canvas.height / 2, max = canvas.width - pad * 2
   if (!EMOJI_ONLY.test(text)) {
-    if (style === 'box' || style === 'brand') { ctx.fillStyle = style === 'box' ? 'rgba(0,0,0,.6)' : '#7c3aed'; ctx.fillRect(0, pad / 2, canvas.width, canvas.height - pad) }
+    if (style === 'box' || style === 'brand') { ctx.fillStyle = style === 'box' ? 'rgba(0,0,0,.6)' : loadBrand().color; ctx.fillRect(0, pad / 2, canvas.width, canvas.height - pad) }
     else { ctx.strokeStyle = '#000'; ctx.lineWidth = size * 0.18; ctx.lineJoin = 'round'; ctx.strokeText(text, x, y, max) }
   }
   ctx.fillStyle = style === 'yellow' ? '#fde047' : '#fff'; ctx.fillText(text, x, y, max)

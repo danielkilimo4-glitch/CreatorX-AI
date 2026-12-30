@@ -19,6 +19,8 @@ import SettingsPage from './pages/Settings'
 import Privacy from './pages/Privacy'
 import { maybeSignedIn, sync } from './lib/cloud'
 const Account = lazy(() => import('./pages/Account'))
+const Templates = lazy(() => import('./pages/Templates'))
+const BrandKit = lazy(() => import('./pages/Templates').then(m => ({ default: m.BrandKit })))
 import LibraryPage from './pages/Library'
 import Daniel, { Chat } from './Daniel'
 
@@ -97,6 +99,8 @@ export default function App() {
     : path === '/marketing' ? <Marketing />
     : path === '/dashboard' ? <Dashboard name={settings.displayName} />
     : path === '/agent' ? <div className="flex h-[calc(100dvh-11rem)] min-h-[26rem] flex-col"><Heading title="AI Agent" sub="Daniel plans and drafts. You approve before anything is saved." /><Chat /></div>
+    : path === '/templates' ? <Templates />
+    : path === '/brand' ? <BrandKit />
     : path === '/library' ? <LibraryPage />
     : path === '/account' ? <Account />
     : path === '/privacy' ? <Privacy />

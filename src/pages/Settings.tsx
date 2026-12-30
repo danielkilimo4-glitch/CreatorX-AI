@@ -5,6 +5,7 @@ import { currentPlan, formatBytes } from '../lib/plans'
 import { Heading, Confirm, ErrorNote, message } from '../ui'
 import { createBackup, restoreBackup } from '../lib/backup'
 import { signOut } from '../lib/cloud'
+import { clearBrand } from '../lib/brand'
 import { download } from '../lib/zip'
 import { today } from '../lib/business'
 
@@ -82,7 +83,7 @@ export default function SettingsPage({ settings, onChange }: { settings: Setting
       {confirm && <Confirm title="Delete all data?" message="Every project, file, draft and setting on this device will be permanently removed." action="Delete everything" onClose={() => setConfirm(false)}
         onConfirm={async () => {
           setConfirm(false)
-          try { await signOut(); await deleteEverything(); localStorage.removeItem('creatorx.daniel'); clearSettings(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
+          try { await signOut(); await deleteEverything(); localStorage.removeItem('creatorx.daniel'); clearSettings(); clearBrand(); const s = loadSettings(); setForm(s); onChange(s); setUsed(0); setStatus('All data deleted.') }
           catch (e) { setError(message(e)) }
         }} />}
     </>

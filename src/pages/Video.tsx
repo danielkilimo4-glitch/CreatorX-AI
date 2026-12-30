@@ -623,7 +623,7 @@ export default function VideoStudio({ id }: { id: string }) {
           </div>)}
           {!!doc.stickers.length && <p className="text-xs text-slate-500">You can also drag a sticker on the preview.</p>}
           <label className="block">Title text (whole video)<input className="field mt-1" maxLength={120} value={doc.title} onChange={e => patch({ title: e.target.value })} /></label>
-          <label className="block">Text style<select className="field mt-1" value={doc.textStyle} onChange={e => patch({ textStyle: e.target.value as TextStyle })}><option value="box">White on dark box</option><option value="outline">White with outline</option><option value="yellow">Yellow with outline</option><option value="brand">White on purple box</option></select></label>
+          <label className="block">Text style<select className="field mt-1" value={doc.textStyle} onChange={e => patch({ textStyle: e.target.value as TextStyle })}><option value="box">White on dark box</option><option value="outline">White with outline</option><option value="yellow">Yellow with outline</option><option value="brand">White on brand colour</option></select></label>
           <label className="btn w-full">{doc.logoId ? 'Change logo' : 'Add your logo'}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" aria-label="Upload logo"
             onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => {
               const meta = await addFile(id, f); setFiles(await listFiles(id))

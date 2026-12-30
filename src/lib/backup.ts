@@ -2,11 +2,12 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { importProject, listEvents, listFiles, listProjects, readFile, type Event, type FileMeta, type Project } from './db'
 import { loadSettings, saveSettings } from './settings'
+import { loadBrand, saveBrand, emptyBrand } from './brand'
 
 export async function createBackup() {
   const [projects, files, events] = await Promise.all([listProjects(), listFiles(), listEvents()])
   const entries: Record<string, Uint8Array> = {
-    'creatorx-backup.json': strToU8(JSON.stringify({ app: 'creatorx', version: 1, projects, files, events, settings: loadSettings() })),
+    'creatorx-backup.json': strToU8(JSON.stringify({ app: 'creatorx', version: 1, projects, files, events, settings: loadSettings(), brand: loadBrand() })),
   }
   for (const f of files) entries[`files/${f.id}`] = new Uint8Array(await (await readFile(f)).arrayBuffer())
   return new Blob([zipSync(entries, { level: 0 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' })
@@ -38,5 +39,14 @@ export async function restoreBackup(file: Blob) {
   const s = data.settings, current = loadSettings()
   if (s && !current.displayName && !current.business)
     saveSettings({ ...current, displayName: String(s.displayName ?? '').slice(0, 60), business: String(s.business ?? '').slice(0, 80) })
+  const b = data.brand, mine = loadBrand()
+  if (b && !mine.name && !mine.logo) {
+    const clean = emptyBrand()
+    for (const k of Object.keys(clean) as (keyof typeof clean)[]) if (typeof b[k] === 'string') clean[k] = b[k]
+    if (!/^#[0-9a-f]{6}$/i.test(clean.color)) clean.color = emptyBrand().color
+    if (!/^#[0-9a-f]{6}$/i.test(clean.text)) clean.text = emptyBrand().text
+    if (!clean.logo.startsWith('data:image/png;base64,')) clean.logo = ''
+    saveBrand(clean)
+  }
   return { added, skipped, problems }
 }

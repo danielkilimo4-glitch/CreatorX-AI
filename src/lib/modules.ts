@@ -1,11 +1,13 @@
 /** Single registry of app areas. Navigation and "planned" pages are generated from it;
  *  in Phase 3 each studio also registers its agent tools here. */
-import { LayoutDashboard, Bot, Clapperboard, Image, AudioLines, PenLine, Share2, Megaphone, FileText, FolderKanban, UserRound, Library, Workflow, Settings, type LucideIcon } from 'lucide-react'
+import { LayoutDashboard, Bot, Clapperboard, Image, AudioLines, PenLine, Share2, Megaphone, FileText, FolderKanban, UserRound, LayoutTemplate, Palette, Library, Workflow, Settings, type LucideIcon } from 'lucide-react'
 
 export interface Module { path: string; label: string; icon: LucideIcon; blurb?: string; phase?: number; summary?: string; planned?: string[]; needs?: string }
 
 export const MODULES: Module[] = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { path: '/templates', label: 'Templates', icon: LayoutTemplate, blurb: 'Ready-made posters, videos and captions.' },
+  { path: '/brand', label: 'Brand Kit', icon: Palette, blurb: 'Your logo and colours, saved once.' },
   { path: '/agent', label: 'AI Agent', icon: Bot, blurb: 'Chat with Daniel. He drafts, you approve.' },
   { path: '/video', label: 'Video Studio', icon: Clapperboard, blurb: 'Trim, merge, style, caption and export.' },
   { path: '/image', label: 'Image Studio', icon: Image, blurb: 'Posters, photo enhancement and AI pictures.' },

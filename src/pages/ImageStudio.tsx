@@ -4,9 +4,10 @@ import { Studio, Output, useProjectData, fileStem, type StudioProps } from '../s
 import { ErrorNote, message } from '../ui'
 import { autoLevels, sharpen } from '../lib/enhance'
 import { imageReady, picture } from '../lib/ai'
+import { loadBrand, logoBlob } from '../lib/brand'
 
 const SIZES = { Original: [0, 0], 'Square post 1:1': [1080, 1080], 'Portrait 4:5': [1080, 1350], 'Story or poster 9:16': [1080, 1920], 'YouTube thumbnail': [1280, 720] } as const
-interface Design { imageId: string; size: keyof typeof SIZES; fit: 'fill' | 'fit'; x: number; y: number; rotate: number; brightness: number; contrast: number; saturate: number; gray: boolean; sharp?: boolean; warm?: number; bg: string; headline: string; subline: string; color: string; textSize: number; textY: number }
+interface Design { imageId: string; size: keyof typeof SIZES; fit: 'fill' | 'fit'; x: number; y: number; rotate: number; brightness: number; contrast: number; saturate: number; gray: boolean; sharp?: boolean; warm?: number; bg: string; headline: string; subline: string; color: string; textSize: number; textY: number; footer?: string; logo?: boolean }
 const start = (): Design => ({ imageId: '', size: 'Square post 1:1', fit: 'fill', x: 0.5, y: 0.5, rotate: 0, brightness: 100, contrast: 100, saturate: 100, gray: false, bg: '#4c1d95', headline: '', subline: '', color: '#ffffff', textSize: 8, textY: 0.5 })
 
 function lines(ctx: CanvasRenderingContext2D, text: string, width: number) {
@@ -19,7 +20,7 @@ function lines(ctx: CanvasRenderingContext2D, text: string, width: number) {
   return current ? [...out, current] : out
 }
 
-function draw(canvas: HTMLCanvasElement, d: Design, img?: ImageBitmap) {
+function draw(canvas: HTMLCanvasElement, d: Design, img?: ImageBitmap, logo?: ImageBitmap) {
   const turned = d.rotate % 180 !== 0
   const iw = img ? (turned ? img.height : img.width) : 0, ih = img ? (turned ? img.width : img.height) : 0
   let [W, H] = SIZES[d.size] as readonly number[]
@@ -52,6 +53,11 @@ function draw(canvas: HTMLCanvasElement, d: Design, img?: ImageBitmap) {
   const total = rows.reduce((a, r) => a + r.h, 0)
   let y = (H - total) * d.textY
   for (const r of rows) { ctx.font = r.font; ctx.fillText(r.t, W / 2, y + r.h / 2, W * 0.94); y += r.h }
+  if (d.footer) { const s = Math.min(W, H) * 0.035; ctx.font = `700 ${s}px system-ui, Roboto, sans-serif`; ctx.fillText(d.footer, W / 2, H - s * 1.6, W * 0.92) }
+  if (d.logo && logo) {
+    const w = W * 0.2, h = w * logo.height / logo.width, m = W * 0.05
+    ctx.shadowBlur = 0; ctx.drawImage(logo, W - w - m, m, w, h)
+  }
 }
 
 function Editor({ project, files, refresh }: StudioProps) {
@@ -61,6 +67,9 @@ function Editor({ project, files, refresh }: StudioProps) {
   const [format, setFormat] = useState('png')
   const [error, setError] = useState('')
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [logo, setLogo] = useState<ImageBitmap>()
+  const [brand] = useState(loadBrand)
+  useEffect(() => { if (brand.logo) logoBlob(brand.logo).then(createImageBitmap).then(setLogo).catch(() => {}) }, [brand])
   const images = files.filter(f => f.mime.startsWith('image/'))
   const file = images.find(f => f.id === d.imageId)
 
@@ -70,7 +79,7 @@ function Editor({ project, files, refresh }: StudioProps) {
     readFile(file).then(b => createImageBitmap(b)).then(i => live && setImg(i)).catch(() => live && setError('This image couldn’t be opened.'))
     return () => { live = false }
   }, [file?.id])
-  useEffect(() => { if (canvas.current) draw(canvas.current, d, img); setOut(undefined) }, [d, img])
+  useEffect(() => { if (canvas.current) draw(canvas.current, d, img, logo); setOut(undefined) }, [d, img, logo])
   const set = (p: Partial<Design>) => setD(v => ({ ...v, ...p }))
   const [prompt, setPrompt] = useState('')
   const [making, setMaking] = useState(false)
@@ -134,6 +143,9 @@ function Editor({ project, files, refresh }: StudioProps) {
         <label className="col-span-2">Smaller text<input className="field mt-1" maxLength={200} value={d.subline} onChange={e => set({ subline: e.target.value })} /></label>
         {slider('Text size', 'textSize', 3, 16, 0.5)}{slider('Text height', 'textY', 0.02, 0.98, 0.02)}
         <label>Text colour<input type="color" className="field mt-1" value={d.color} onChange={e => set({ color: e.target.value })} /></label>
+        <label className="col-span-2">Bottom line<input className="field mt-1" maxLength={80} placeholder="Business name and phone" value={d.footer ?? ''} onChange={e => set({ footer: e.target.value })} /></label>
+        {brand.logo ? <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={!!d.logo} onChange={e => set({ logo: e.target.checked })} />Show my brand logo</label>
+          : <a className="btn col-span-2" href="#/brand">Set up your brand logo</a>}
       </section>
       <section className="card">
         <div className="flex gap-2">
