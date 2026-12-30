@@ -15,6 +15,7 @@ export interface EditDoc {
   textStyle: TextStyle; logoId: string; logoPos: Corner; logoSize: number
   /** Post caption written by the AI edit. */
   post: string
+  captionMode: 'lines' | 'pop'; stickers: Sticker[]; voiceId: string; voiceStart: number; voiceVolume: number
 }
 /** Colour looks: the FFmpeg filter used on export and a close CSS match for the preview. */
 export const LOOKS = {
@@ -28,10 +29,13 @@ export const LOOKS = {
 export type Look = keyof typeof LOOKS
 export interface Info { duration: number; width: number; height: number; hasAudio: boolean }
 
+/** Emoji or words placed on the picture. x and y are the centre, as a share of the frame. */
+export interface Sticker { id: string; text: string; start: number; end: number; x: number; y: number; size: number }
 export const emptyDoc = (): EditDoc => ({
   segments: [], ratio: '9:16', fit: 'fill', focusX: 0.5, focusY: 0.5, quality: 720, speed: 1, fade: false, volume: 1,
   title: '', titlePos: 'top', subtitles: [], musicId: '', musicVolume: 0.3, musicRights: false,
   look: 'none', mirror: false, subSize: 0.055, textStyle: 'box', logoId: '', logoPos: 'tr', logoSize: 0.2, post: '',
+  captionMode: 'lines', stickers: [], voiceId: '', voiceStart: 0, voiceVolume: 1,
 })
 
 export const speedOf = (s: Segment, speed: number) => (s.photo ? 1 : s.speed ?? speed)
@@ -198,4 +202,108 @@ export function readStyle(text: string): AutoStyle {
     transition: one(data?.transition, ['none', 'black', 'white', 'slide'] as const), textStyle: one(data?.textStyle, ['box', 'outline', 'yellow', 'brand'] as const),
     ratio: one(data?.ratio, ['9:16', '16:9', '1:1', '4:5'] as const),
   }
+}
+
+/** What is drawn for the subtitles: whole lines, or a few words popping up at a time. */
+export const captionCues = (d: EditDoc): Cue[] => (d.captionMode === 'pop' ? toCues(d.subtitles, 14).map((c, i) => ({ ...c, id: `pop${i}` })) : d.subtitles)
+
+export const voiceArgs = (video: string, voice: string, start: number, volume: number, output: string) => [
+  '-i', video, '-i', voice,
+  '-filter_complex', `[1:a]adelay=${Math.round(Math.max(0, start) * 1000)}:all=1,volume=${volume},aresample=44100,aformat=channel_layouts=stereo[v];[0:a][v]amix=inputs=2:duration=first:normalize=0[a]`,
+  '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output,
+]
+
+const round = (t: number) => Math.round(t * 100) / 100
+/** Keeps only these parts of the finished video, in this order. Times are seconds on the finished timeline. */
+export function cutRanges(d: EditDoc, ranges: [number, number][], id: () => string): EditDoc {
+  const total = totalLength(d), segments: Segment[] = [], subtitles: Cue[] = [], stickers: Sticker[] = []
+  let at = 0
+  for (const [a, b] of ranges) {
+    const from = Math.max(0, a), to = Math.min(total, b)
+    if (!(to - from >= 0.1)) continue
+    d.segments.forEach((s, i) => {
+      const off = offsetOf(d, i), x = Math.max(from, off), y = Math.min(to, off + segmentLength(s, d.speed))
+      if (y - x < 0.08) return
+      const sp = speedOf(s, d.speed)
+      const first = x - off < 0.05
+      segments.push({ ...s, id: id(), transition: first ? s.transition : undefined, start: s.photo ? 0 : round(s.start + (x - off) * sp), end: s.photo ? round(y - x) : round(s.start + (y - off) * sp) })
+    })
+    const move = <T extends { id: string; start: number; end: number }>(items: T[], into: T[]) => {
+      for (const c of items) {
+        const x = Math.max(from, c.start), y = Math.min(to, c.end)
+        if (y - x >= 0.15) into.push({ ...c, id: id(), start: round(at + x - from), end: round(at + y - from) })
+      }
+    }
+    move(d.subtitles, subtitles); move(d.stickers, stickers)
+    at += to - from
+  }
+  if (!segments.length) throw new Error('That would remove the whole video, so nothing was changed.')
+  return { ...d, segments, subtitles, stickers, voiceStart: Math.min(d.voiceStart, at) }
+}
+
+function json(text: string): any {
+  try { return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { throw new Error('The AI reply couldn’t be read. Try again.') }
+}
+
+/** The AI names the caption lines worth keeping; we turn them into time ranges. */
+export function readClips(reply: string, lines: Cue[], seconds: number) {
+  const data = json(reply)
+  const picked = [...new Set<number>((Array.isArray(data.keep) ? data.keep : []).map(Number))]
+    .filter(n => Number.isInteger(n) && n >= 1 && n <= lines.length).sort((a, b) => a - b)
+  if (!picked.length) throw new Error('The AI didn’t find a good part to keep. Try again.')
+  const ranges: [number, number][] = []
+  let length = 0
+  for (const n of picked) {
+    const c = lines[n - 1], next: [number, number] = [Math.max(0, c.start - 0.1), c.end + 0.2]
+    const last = ranges[ranges.length - 1]
+    const added = last && next[0] <= last[1] + 0.3 ? next[1] - last[1] : next[1] - next[0]
+    // Stop rather than run far past the length the user asked for.
+    if (ranges.length && length + added > seconds * 1.25) break
+    if (last && next[0] <= last[1] + 0.3) last[1] = next[1]
+    else ranges.push(next)
+    length += added
+  }
+  return { ranges, title: typeof data.title === 'string' ? data.title.trim().slice(0, 80) : '' }
+}
+
+/** Carries out typed instructions. Only the listed actions with sensible values do anything. */
+export function applyCommand(d: EditDoc, reply: string, id: () => string) {
+  const data = json(reply)
+  let doc = d
+  const done: string[] = []
+  const one = <T,>(v: unknown, allowed: readonly T[]) => (allowed.includes(v as T) ? (v as T) : undefined)
+  const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && v >= lo && v <= hi ? v : undefined)
+  for (const a of (Array.isArray(data.actions) ? data.actions : []).slice(0, 12)) {
+    const total = totalLength(doc)
+    if (a?.op === 'remove') {
+      const from = num(a.from, 0, total), to = num(a.to, 0, 1e6)
+      if (from === undefined || to === undefined || to <= from) continue
+      doc = cutRanges(doc, [[0, from], [to, total]], id); done.push(`removed ${from}s to ${Math.min(to, total).toFixed(1)}s`)
+    } else if (a?.op === 'speed') {
+      const v = one(a.value, [0.5, 0.75, 1, 1.25, 1.5, 2] as const)
+      if (!v) continue
+      const times = <T extends { start: number; end: number }>(x: T) => ({ ...x, start: round(x.start * doc.speed / v), end: round(x.end * doc.speed / v) })
+      doc = { ...doc, speed: v, subtitles: doc.subtitles.map(times), stickers: doc.stickers.map(times), segments: doc.segments.map(({ speed: _, ...s }) => s) }
+      done.push(`speed ${v}×`)
+    } else if (a?.op === 'look') {
+      const v = one(a.value, Object.keys(LOOKS) as Look[]); if (v) { doc = { ...doc, look: v }; done.push(`${LOOKS[v].label} look`) }
+    } else if (a?.op === 'ratio') {
+      const v = one(a.value, ['original', '9:16', '16:9', '1:1', '4:5'] as const); if (v) { doc = { ...doc, ratio: v }; done.push(`${v} shape`) }
+    } else if (a?.op === 'title') {
+      if (typeof a.value === 'string') { doc = { ...doc, title: a.value.trim().slice(0, 120) }; done.push(a.value.trim() ? 'new title' : 'title removed') }
+    } else if (a?.op === 'volume') {
+      const v = num(a.value, 0, 2); if (v !== undefined) { doc = { ...doc, volume: v, segments: doc.segments.map(({ volume: _, ...s }) => s) }; done.push(`volume ${Math.round(v * 100)}%`) }
+    } else if (a?.op === 'transition') {
+      const v = one(a.value, ['none', 'black', 'white', 'slide'] as const); if (v) { doc = { ...doc, fade: false, segments: doc.segments.map((s, i) => (i ? { ...s, transition: v } : s)) }; done.push('transitions') }
+    } else if (a?.op === 'captions') {
+      if (a.value === 'off') { doc = { ...doc, subtitles: [] }; done.push('captions removed') }
+      else { const v = one(a.value, ['lines', 'pop'] as const); if (v) { doc = { ...doc, captionMode: v }; done.push(v === 'pop' ? 'pop-up captions' : 'line captions') } }
+    } else if (a?.op === 'textStyle') {
+      const v = one(a.value, ['box', 'outline', 'yellow', 'brand'] as const); if (v) { doc = { ...doc, textStyle: v }; done.push('text style') }
+    } else if (a?.op === 'sticker') {
+      const text = typeof a.text === 'string' ? a.text.trim().slice(0, 60) : '', from = num(a.from, 0, total), to = num(a.to, 0, 1e6)
+      if (text && from !== undefined && to !== undefined && to > from) { doc = { ...doc, stickers: [...doc.stickers, { id: id(), text, start: from, end: Math.min(to, total), x: 0.5, y: 0.35, size: 0.1 }] }; done.push(`added “${text}”`) }
+    }
+  }
+  return { doc, done, reply: typeof data.reply === 'string' ? data.reply.trim().slice(0, 300) : '' }
 }

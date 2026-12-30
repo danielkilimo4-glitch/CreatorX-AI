@@ -1,6 +1,6 @@
 import { listFiles, readFile, type FileMeta } from '../db'
 import type { Engine } from './engine'
-import { concatArgs, musicArgs, offsetOf, outputSize, parseInfo, segmentArgs, segmentLength, type EditDoc, type TextStyle, type Info, type Overlay } from './build'
+import { captionCues, concatArgs, musicArgs, voiceArgs, offsetOf, outputSize, parseInfo, segmentArgs, segmentLength, type EditDoc, type TextStyle, type Info, type Overlay } from './build'
 
 /** Draws text to a transparent PNG, so any device font and language works. The preview uses it too. */
 export async function textImage(text: string, W: number, H: number, scale: number, style: TextStyle = 'box') {
@@ -55,6 +55,26 @@ export async function logoImage(blob: Blob, W: number, size: number) {
   return { blob: out, width: canvas.width, height: canvas.height }
 }
 
+const EMOJI_ONLY = /^[\p{Extended_Pictographic}\p{Emoji_Component}\s]+$/u
+/** A sticker drawn just big enough for its words. Emoji get no box behind them. */
+export async function stickerImage(text: string, W: number, H: number, scale: number, style: TextStyle) {
+  const size = Math.round(Math.min(W, H) * scale), pad = Math.round(size * 0.3)
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!
+  const font = `700 ${size}px system-ui, Roboto, sans-serif, "Noto Color Emoji"`
+  ctx.font = font
+  canvas.width = Math.min(W, Math.ceil(ctx.measureText(text).width) + pad * 2); canvas.height = Math.ceil(size * 1.3) + pad * 2
+  ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  const x = canvas.width / 2, y = canvas.height / 2, max = canvas.width - pad * 2
+  if (!EMOJI_ONLY.test(text)) {
+    if (style === 'box' || style === 'brand') { ctx.fillStyle = style === 'box' ? 'rgba(0,0,0,.6)' : '#7c3aed'; ctx.fillRect(0, pad / 2, canvas.width, canvas.height - pad) }
+    else { ctx.strokeStyle = '#000'; ctx.lineWidth = size * 0.18; ctx.lineJoin = 'round'; ctx.strokeText(text, x, y, max) }
+  }
+  ctx.fillStyle = style === 'yellow' ? '#fde047' : '#fff'; ctx.fillText(text, x, y, max)
+  const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/png'))
+  if (!blob) throw new Error('Couldn’t draw a sticker.')
+  return { blob, width: canvas.width, height: canvas.height }
+}
+
 export const titleTop = (pos: EditDoc['titlePos'], h: number, H: number) => (pos === 'top' ? H * 0.08 : pos === 'middle' ? (H - h) / 2 : H * 0.74 - h)
 export const cornerXY = (pos: EditDoc['logoPos'], w: number, h: number, W: number, H: number) => {
   const m = Math.round(W * 0.04)
@@ -103,9 +123,16 @@ export async function renderVideo(engine: Engine, projectId: string, doc: EditDo
         overlays.push({ file: name, y: Math.round(pos(img.height)), from: window?.[0], to: window?.[1] })
       }
       if (doc.title.trim()) await addText(doc.title.trim(), 0.075, h => titleTop(doc.titlePos, h, H))
-      for (const cue of doc.subtitles) {
+      for (const cue of captionCues(doc)) {
         const from = Math.max(0, cue.start - at), to = Math.min(len, cue.end - at)
         if (to - from > 0.03 && cue.text.trim()) await addText(cue.text.trim(), doc.subSize || 0.055, h => H * 0.9 - h, [from, to])
+      }
+      for (const st of doc.stickers) {
+        const from = Math.max(0, st.start - at), to = Math.min(len, st.end - at)
+        if (to - from <= 0.03 || !st.text.trim()) continue
+        const img = await stickerImage(st.text.trim(), W, H, st.size, doc.textStyle), name = `s${index}_${overlays.length}.png`
+        await put(name, img.blob); images.push(name)
+        overlays.push({ file: name, x: Math.round(st.x * W - img.width / 2), y: Math.round(st.y * H - img.height / 2), from, to })
       }
       if (doc.logoId) {
         const meta = files.get(doc.logoId)
@@ -139,6 +166,14 @@ export async function renderVideo(engine: Engine, projectId: string, doc: EditDo
       await put('music', await readFile(music))
       made.push('mixed.mp4')
       result = await engine.make(musicArgs('joined.mp4', 'music', doc.musicVolume, 'mixed.mp4'), 'mixed.mp4')
+    }
+    if (doc.voiceId) {
+      const voice = files.get(doc.voiceId)
+      if (!voice) throw new Error('The voiceover file was deleted.')
+      progress('Adding your voiceover…', 0.99)
+      await put('voice', await readFile(voice))
+      made.push('voiced.mp4')
+      result = await engine.make(voiceArgs(result, 'voice', doc.voiceStart, doc.voiceVolume, 'voiced.mp4'), 'voiced.mp4')
     }
     const data = await engine.read(result)
     if (!data.length) throw new Error('The export came out empty.')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyDoc, readStyle, segmentArgs, totalLength, transitionAt, type EditDoc } from '../src/lib/video/build'
+import { applyCommand, captionCues, cutRanges, emptyDoc, readClips, readStyle, segmentArgs, totalLength, transitionAt, type EditDoc } from '../src/lib/video/build'
 
 const doc: EditDoc = { ...emptyDoc(), speed: 1, segments: [
   { id: '1', fileId: 'a', start: 0, end: 4, speed: 2 },
@@ -24,4 +24,28 @@ describe('clip settings', () => {
     expect([s.title, s.look, s.speed, s.transition, s.ratio]).toEqual(['Hi', undefined, undefined, 'slide', '1:1'])
     expect(() => readStyle('no')).toThrow()
   })
+})
+
+describe('cutting and typed instructions', () => {
+  const base: EditDoc = { ...emptyDoc(), speed: 2, segments: [{ id: 'a', fileId: 'f', start: 10, end: 30 }, { id: 'b', fileId: 'p', start: 0, end: 5, photo: true }],
+    subtitles: [{ id: 's', start: 4, end: 6, text: 'hello there' }] }
+  let n = 0
+  const id = () => `n${n++}`
+  it('maps finished-video times back to the source clips', () => {
+    const d = cutRanges(base, [[2, 6], [10, 12]], id)
+    expect(d.segments.map(s => [s.start, s.end])).toEqual([[14, 22], [0, 2]])
+    expect(d.subtitles.map(c => [c.start, c.end])).toEqual([[2, 4]])
+  })
+  it('refuses to remove everything', () => expect(() => cutRanges(base, [], id)).toThrow('whole video'))
+  it('does only the allowed actions', () => {
+    const r = applyCommand(base, '{"actions":[{"op":"speed","value":1},{"op":"delete_project"},{"op":"look","value":"neon"},{"op":"sticker","text":"🔥","from":0,"to":2}]}', id)
+    expect(r.done).toEqual(['speed 1×', 'added “🔥”'])
+    expect([r.doc.subtitles[0].start, totalLength(r.doc), r.doc.stickers.length]).toEqual([8, 25, 1])
+  })
+  it('keeps the chosen caption lines near the asked length', () => {
+    const lines = [0, 10, 20, 30].map((t, i) => ({ id: `${i}`, start: t, end: t + 9, text: 'x' }))
+    expect(readClips('{"keep":[3,1,2,4,99]}', lines, 10).ranges.length).toBe(1)
+    expect(() => readClips('{"keep":[]}', lines, 15)).toThrow()
+  })
+  it('splits captions into pop-up words', () => expect(captionCues({ ...base, captionMode: 'pop', subtitles: [{ id: 's', start: 0, end: 4, text: 'one two three four five six seven' }] }).length).toBeGreaterThan(1))
 })

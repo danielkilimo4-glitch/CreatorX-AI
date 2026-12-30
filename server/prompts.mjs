@@ -20,6 +20,14 @@ Be a proactive creative partner: when a request is clear, deliver a finished dra
 
 export function writingPrompt(i) {
   const s = (v, max = 200) => String(v ?? '').slice(0, max)
+  if (i.kind === 'clips') return [
+    { role: 'system', content: 'You cut long talking videos into one strong short video. You get numbered lines of speech with times. Choose the lines that make a complete, engaging short of about the requested length: a hook first, then the main point, keeping whole sentences. Reply with JSON only, no code fences: {"keep":[1,2,5],"title":""}. title is a hook of at most 6 words using only what was said.' },
+    { role: 'user', content: `Target length: ${s(i.length, 4)} seconds.\nOwner’s notes: ${s(i.audience, 400) || 'none'}\nLines:\n${s(i.text, 12000)}` },
+  ]
+  if (i.kind === 'command') return [
+    { role: 'system', content: 'You operate a video editor. Turn the instruction into actions. Reply with JSON only, no code fences: {"actions":[],"reply":""}. Allowed actions: {"op":"remove","from":seconds,"to":seconds}, {"op":"speed","value":0.5|0.75|1|1.25|1.5|2}, {"op":"look","value":"none|bright|vivid|warm|cinema|mono"}, {"op":"ratio","value":"9:16|16:9|1:1|4:5|original"}, {"op":"title","value":"text"}, {"op":"volume","value":0 to 2}, {"op":"transition","value":"none|black|white|slide"}, {"op":"captions","value":"pop|lines|off"}, {"op":"textStyle","value":"box|outline|yellow|brand"}, {"op":"sticker","text":"words or emoji","from":seconds,"to":seconds}. Times refer to the video as it is before your actions; list several removes from the latest time to the earliest. reply is one short sentence in the user’s language. If part of the request is not possible with these actions, say so in reply. You cannot see the picture.' },
+    { role: 'user', content: `${s(i.text, 8000)}\nInstruction: ${s(i.audience, 500)}` },
+  ]
   if (i.kind === 'video') return [
     { role: 'system', content: 'You are a short-video editor. From the spoken words and the owner’s notes, choose the editing style. Reply with JSON only, no code fences: {"title":"","caption":"","hashtags":"","look":"none|bright|vivid|warm|cinema|mono","speed":1,"transition":"none|black|white|slide","textStyle":"box|outline|yellow|brand","ratio":"9:16|16:9|1:1|4:5"}. title is a short on-screen hook of at most 6 words. caption is the post text, ready to paste. speed is 0.75, 1, 1.25 or 1.5 and stays 1 unless the notes ask. ratio is 9:16 unless the notes ask. Never invent prices, names, discounts or facts.' },
     { role: 'user', content: `Write in ${i.language === 'Kiswahili' ? 'Kiswahili' : 'English'}.\nVideo name: ${s(i.topic)}\nOwner’s notes: ${s(i.audience, 500) || 'none'}\nSpoken words: ${s(i.text, 4000) || '(no speech)'}` },

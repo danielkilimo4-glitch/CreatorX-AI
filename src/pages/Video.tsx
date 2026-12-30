@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Scissors, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, AudioLines, Captions, Crop, Scissors, Sparkles, Trash2, Type } from 'lucide-react'
 import { addFile, createProject, getProject, listFiles, listProjects, readFile, saveVideo, uid, type FileMeta, type Project } from '../lib/db'
-import { emptyDoc, keepRanges, LOOKS, offsetOf, parseSrt, readStyle, sceneTimes, speedOf, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Look, type Ratio, type Segment, type TextStyle, type Corner, type Transition } from '../lib/video/build'
+import { applyCommand, cutRanges, readClips, emptyDoc, keepRanges, LOOKS, offsetOf, parseSrt, readStyle, sceneTimes, speedOf, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Look, type Ratio, type Segment, type TextStyle, type Corner, type Transition, type Sticker } from '../lib/video/build'
 import { Engine } from '../lib/video/engine'
-import { transcribe, write } from '../lib/ai'
+import { speak, transcribe, write } from '../lib/ai'
+import { MAX_SCRIPT, VOICES, splitScript } from '../lib/voice'
 import { loadSettings } from '../lib/settings'
 import { load, photoImage, renderVideo } from '../lib/video/render'
 import { Preview, Timeline, useHistory, useThumbs } from '../video-parts'
@@ -11,6 +12,8 @@ import { formatBytes } from '../lib/plans'
 import { download } from '../lib/zip'
 import { Heading, ErrorNote, message } from '../ui'
 
+const TABS = [['edit', 'Edit', Scissors], ['ai', 'AI', Sparkles], ['captions', 'Captions', Captions], ['text', 'Text', Type], ['audio', 'Audio', AudioLines], ['format', 'Format', Crop]] as const
+const STICKERS = ['🔥', '😍', '💯', '👇', '🛒', '🎉', '✨', '❤️', 'NEW', 'SALE', 'ORDER NOW', 'LINK IN BIO']
 const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 
 function probeDuration(blob: Blob) {
@@ -53,6 +56,14 @@ export default function VideoStudio({ id }: { id: string }) {
   const [aiNotes, setAiNotes] = useState('')
   const [aiConsent, setAiConsent] = useState(false)
   const [aiDone, setAiDone] = useState('')
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>('edit')
+  const [order, setOrder] = useState('')
+  const [shortLength, setShortLength] = useState(30)
+  const [script, setScript] = useState('')
+  const [voice, setVoice] = useState(VOICES[0][0])
+  const [recording, setRecording] = useState(false)
+  const [voiceUrl, setVoiceUrl] = useState('')
+  const recorder = useRef<MediaRecorder>(undefined)
   const [time, setTime] = useState(0)
   const [busy, setBusy] = useState<{ text: string; fraction?: number }>()
   const [error, setError] = useState('')
@@ -79,11 +90,16 @@ export default function VideoStudio({ id }: { id: string }) {
         const have = new Set(f.map(x => x.id))
         const opened: EditDoc = { ...emptyDoc(), ...p.video, segments: p.video.segments.filter(s => have.has(s.fileId)), musicId: have.has(p.video.musicId) ? p.video.musicId : '' }
         if (!have.has(opened.logoId)) opened.logoId = ''
+        if (!have.has(opened.voiceId)) opened.voiceId = ''
         history.reset(opened); setDoc(opened)
       } else { const fresh = emptyDoc(); history.reset(fresh); setDoc(fresh) }
       loaded.current = !!p
     }).catch(e => setError(message(e)))
-    return () => { live = false; engine.current?.abort(); stop.current?.abort() }
+    return () => {
+      live = false; engine.current?.abort(); stop.current?.abort()
+      const r = recorder.current
+      if (r?.state === 'recording') { r.onstop = null; r.stop(); r.stream.getTracks().forEach(t => t.stop()) }
+    }
   }, [id])
 
   // Autosave the edit.
@@ -109,6 +125,13 @@ export default function VideoStudio({ id }: { id: string }) {
   }, [logoFile])
   useEffect(() => { if (player.current && seg) player.current.currentTime = seg.start; if (seg?.photo) setTime(0) }, [selected, seg?.start, url])
 
+  const voiceFile = files.find(f => f.id === doc.voiceId)
+  useEffect(() => {
+    if (!voiceFile) { setVoiceUrl(''); return }
+    let u = '', live = true
+    readFile(voiceFile).then(b => { if (live) setVoiceUrl(u = URL.createObjectURL(b)) }).catch(() => {})
+    return () => { live = false; if (u) URL.revokeObjectURL(u) }
+  }, [voiceFile])
   const advance = () => { if (!playing) return; if (selected + 1 < doc.segments.length) setSelected(selected + 1); else setPlaying(false) }
   // "Play whole video": play each clip in turn; photos are timed.
   useEffect(() => {
@@ -230,9 +253,8 @@ export default function VideoStudio({ id }: { id: string }) {
     setNote(`Saved ${name} to this project and started the download.`)
   })
 
-  const autoSubtitles = () => job(async () => {
-    setSubNote('')
-    const doc = latest.current, abort = new AbortController(); stop.current = abort
+  /** Transcribes the edit as it will be exported, so the times match. */
+  async function hear(doc: EditDoc, signal: AbortSignal): Promise<Cue[]> {
     const e = await getEngine()
     const sources = new Map<string, boolean>(), made: string[] = []
     let data: BlobPart
@@ -250,13 +272,76 @@ export default function VideoStudio({ id }: { id: string }) {
       await e.make(speechArgs(doc.segments.map(s => ({ input: `in-${s.fileId}`, seg: s, hasAudio: sources.get(s.fileId)! })), doc.speed, 'speech.mp3'), 'speech.mp3')
       data = await e.read('speech.mp3')
     } finally { if (!e.dead) for (const name of made) await e.remove(name) }
-    setBusy({ text: 'Transcribing… the free server can take a minute to wake up.' })
-    const cues = toCues(await transcribe(new Blob([data], { type: 'audio/mpeg' }), speech, abort.signal))
+    setBusy({ text: 'Listening… the free server can take a minute to wake up.' })
+    return toCues(await transcribe(new Blob([data], { type: 'audio/mpeg' }), speech, signal)).map(c => ({ ...c, id: uid() }))
+  }
+  const signalled = () => { const c = new AbortController(); stop.current = c; return c.signal }
+
+  const autoSubtitles = () => job(async () => {
+    setSubNote('')
+    const cues = await hear(latest.current, signalled())
     if (!cues.length) return setSubNote('No speech was found.')
-    // One undo step is simply deleting; typed subtitles are kept.
-    patch({ subtitles: [...latest.current.subtitles, ...cues.map(c => ({ ...c, id: uid() }))] })
+    // Typed subtitles are kept, except where new ones cover the same moment, which would print on top of each other.
+    patch({ subtitles: [...latest.current.subtitles.filter(o => !cues.some(c => c.start < o.end && o.start < c.end)), ...cues] })
     setSubNote(`Added ${cues.length} subtitle(s). Read them through and fix any mistakes.`)
   })
+
+  const makeShort = () => job(async () => {
+    setAiDone('')
+    const signal = signalled(), doc = latest.current
+    if (totalLength(doc) <= shortLength) throw new Error(`Your video is already ${Math.round(totalLength(doc))} seconds. Choose a shorter length or add more video.`)
+    const lines = await hear(doc, signal)
+    if (!lines.length) throw new Error('No speech was found. Short clips are picked from what is said.')
+    setBusy({ text: 'Choosing the best parts…' })
+    const reply = await write({ kind: 'clips', length: String(shortLength), audience: aiNotes, text: lines.map((c, i) => `[${i + 1}] ${c.start.toFixed(1)}-${c.end.toFixed(1)} ${c.text}`).join('\n') })
+    const { ranges, title } = readClips(reply, lines, shortLength)
+    if (signal.aborted) throw new Error('Cancelled.')
+    const next = cutRanges({ ...doc, subtitles: lines }, ranges, uid)
+    patch({ ...next, title: title || next.title, captionMode: 'pop' }); setSelected(0)
+    setAiDone(`Made a ${Math.round(totalLength(next))} second short with pop-up captions. Watch it and check the words. Undo brings the full video back.`)
+  })
+
+  const doOrder = () => job(async () => {
+    setAiDone('')
+    const signal = signalled(), doc = latest.current
+    const state = `Video length: ${totalLength(doc).toFixed(1)} seconds. Speed ${doc.speed}. Shape ${doc.ratio}. Title: ${doc.title || 'none'}.\nSpoken lines:\n${doc.subtitles.map(c => `${c.start}-${c.end} ${c.text}`).join('\n') || '(no captions yet)'}`
+    setBusy({ text: 'Working out what to change…' })
+    const result = applyCommand(doc, await write({ kind: 'command', audience: order, text: state }), uid)
+    if (signal.aborted) throw new Error('Cancelled.')
+    if (result.done.length) { patch(result.doc); setSelected(0) }
+    setAiDone(`${result.done.length ? `Done: ${result.done.join(', ')}.` : 'Nothing was changed.'} ${result.reply}`.trim())
+  })
+
+  async function saveVoice(file: File) {
+    const meta = await addFile(id, file)
+    setFiles(await listFiles(id))
+    patch({ voiceId: meta.id, voiceStart: 0 })
+  }
+  const aiVoice = () => job(async () => {
+    const parts = splitScript(script.slice(0, MAX_SCRIPT))
+    const blob = await speak(parts, voice, done => setBusy({ text: `Making voice part ${done + 1} of ${parts.length}…` }))
+    await saveVoice(new File([blob], 'ai-voiceover.wav', { type: 'audio/wav' }))
+    setNote('Voiceover added. Play it below, then export.')
+  })
+  async function record() {
+    setError(''); setPlaying(false)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      const chunks: Blob[] = [], r = new MediaRecorder(stream)
+      r.ondataavailable = e => chunks.push(e.data)
+      r.onstop = () => {
+        stream.getTracks().forEach(t => t.stop()); setRecording(false)
+        const type = r.mimeType.split(';')[0] || 'audio/webm'
+        saveVoice(new File(chunks, `my-voice.${type.includes('mp4') ? 'm4a' : 'webm'}`, { type })).then(() => setNote('Recording added. Play it below, then export.')).catch(e => setError(message(e)))
+      }
+      recorder.current = r; r.start(); setRecording(true)
+    } catch { setError('Allow the microphone to record your voice.') }
+  }
+  const addSticker = (text: string) => {
+    const start = Math.min(Math.round(playhead * 10) / 10, Math.max(0, total - 0.5))
+    patch({ stickers: [...latest.current.stickers, { id: uid(), text, start, end: Math.round(Math.min(total, start + 3) * 10) / 10, x: 0.5, y: 0.4, size: 0.1 }] })
+  }
+  const sticker = (sid: string, p: Partial<Sticker>) => patch({ stickers: doc.stickers.map(s => (s.id === sid ? { ...s, ...p } : s)) })
 
   /** Cut pauses, subtitle, then let the AI pick the title and style. Applied as one step so Undo reverses it. */
   const autoEdit = () => job(async () => {
@@ -343,65 +428,57 @@ export default function VideoStudio({ id }: { id: string }) {
   if (project === undefined) return error ? <ErrorNote text={error} /> : <p role="status">Loading…</p>
   if (!project) return <><Heading title="Project not found" /><a className="btn" href="#/video">Back</a></>
 
+  const empty = !doc.segments.length
+  const cannot = empty || doc.segments.some(s => s.end - s.start < 0.1)
   return (
     <>
-      <a href="#/video" className="mb-2 inline-flex min-h-11 items-center text-sm text-slate-400">← Video Studio</a>
-      <Heading title={project.name} sub={`${doc.segments.length} clip(s) · ${clock(total)}`} />
+      <div className="mb-2 flex items-center gap-2">
+        <a href="#/video" aria-label="Back to Video Studio" className="btn !px-3">←</a>
+        <div className="min-w-0 flex-1"><h1 className="truncate font-semibold">{project.name}</h1><p className="text-xs text-slate-400">{doc.segments.length} clip(s) · {clock(total)}</p></div>
+        <button type="button" className="btn btn-primary shrink-0" disabled={!!busy || cannot || recording} onClick={exportVideo}>Export MP4</button>
+      </div>
 
-      <fieldset disabled={!!busy} className="min-w-0 space-y-4">
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className="btn" disabled={!history.canUndo} onClick={history.undo}>Undo</button>
-          <button type="button" className="btn" disabled={!history.canRedo} onClick={history.redo}>Redo</button>
-        </div>
-        <section className="card">
-          <h2 className="mb-2 font-semibold">1. Clips</h2>
-          <label className="btn btn-primary w-full">Upload videos or photos
-            <input type="file" accept="video/*,image/*" multiple className="sr-only" aria-label="Upload videos or photos"
-              onChange={e => { const l = Array.from(e.target.files ?? []); e.target.value = ''; if (l.length) void importFiles(l, true) }} />
-          </label>
-          {!!videos.length && <select className="field mt-2" aria-label="Add from project" value=""
-            onChange={e => { const f = videos.find(v => v.id === e.target.value); if (f) void job(() => addVideo(f)) }}>
-            <option value="">Add a video already in this project…</option>
-            {videos.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-          </select>}
-          <ol className="mt-3 space-y-2">
-            {doc.segments.map((s, i) => {
-              const name = files.find(f => f.id === s.fileId)?.name
-              const move = (to: number) => { const a = [...doc.segments]; [a[i], a[to]] = [a[to], a[i]]; setSegments(a, to) }
-              return <li key={s.id} className={`flex items-center gap-2 rounded-xl border p-2 ${i === selected ? 'border-violet-500 bg-violet-500/10' : 'border-white/10'}`}>
-                {thumb(s) && <img src={thumb(s)!.src} alt="" className="size-11 shrink-0 rounded-lg object-cover" />}
-                <button type="button" className="min-h-11 min-w-0 flex-1 cursor-pointer text-left" onClick={() => setSelected(i)} aria-pressed={i === selected}>
-                  <div className="truncate text-sm">{i + 1}. {name}</div>
-                  <div className="text-xs text-slate-400">{s.photo ? `Photo, ${s.end}s` : `${clock(s.start)} – ${clock(s.end)}`}</div>
-                </button>
-                <button type="button" className="btn !px-3" aria-label={`Move clip ${i + 1} up`} disabled={i === 0} onClick={() => move(i - 1)}><ArrowUp size={16} /></button>
-                <button type="button" className="btn !px-3" aria-label={`Move clip ${i + 1} down`} disabled={i === doc.segments.length - 1} onClick={() => move(i + 1)}><ArrowDown size={16} /></button>
-                <button type="button" className="btn btn-danger !px-3" aria-label={`Remove clip ${i + 1}`} onClick={() => setSegments(doc.segments.filter((_, x) => x !== i))}><Trash2 size={16} /></button>
-              </li>
-            })}
-          </ol>
-        </section>
+      {(busy || error || note || out) && <section className={`card mb-3 bg-slate-900 ${busy ? 'sticky top-0 z-20' : ''}`}>
+        <ErrorNote text={error} />
+        {note && <p role="status" className="text-sm text-emerald-300">{note}</p>}
+        {busy && <div role="status">
+          <p className="text-sm text-violet-300">{busy.text}{busy.fraction !== undefined && ` ${Math.round(busy.fraction * 100)}%`}</p>
+          {busy.fraction !== undefined && <progress className="mt-2 w-full accent-violet-500" value={busy.fraction} max={1} />}
+          <p className="my-2 text-xs text-slate-400">Keep this screen open. Phones can take several minutes.</p>
+          <button type="button" className="btn w-full" onClick={() => { engine.current?.abort(); stop.current?.abort() }}>Cancel</button>
+        </div>}
+        {out && <div className="mt-1">
+          <video src={out.url} controls playsInline aria-label="Exported video" className="max-h-[40dvh] w-full rounded-xl bg-black" />
+          <p className="my-2 text-sm text-slate-400">{out.name} · {formatBytes(out.blob.size)}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn btn-primary" onClick={() => download(out.blob, out.name)}>Download</button>
+            <button type="button" className="btn" onClick={() => job(async () => {
+              await addFile(id, new File([out.blob], out.name, { type: 'video/mp4' })); setFiles(await listFiles(id)); setNote('Saved to the project.')
+            })}>Save to project</button>
+          </div>
+          <button type="button" className="btn mt-2 w-full" onClick={() => setOut(undefined)}>Close preview</button>
+        </div>}
+      </section>}
 
-        {!!doc.segments.length && <section className="card space-y-3 border-violet-500/60 text-sm">
-          <h2 className="text-base font-semibold">✨ One-tap AI edit</h2>
-          <p className="text-slate-400">Cuts long pauses, adds subtitles, picks a title, look and transitions, and writes your post caption. It works from the sound and your notes; it can’t see the picture.</p>
-          <label className="block">What should it feel like? (optional)<input className="field mt-1" maxLength={400} placeholder="e.g. exciting ad for my bracelets" value={aiNotes} onChange={e => setAiNotes(e.target.value)} /></label>
-          <label className="block">Spoken language<select className="field mt-1" aria-label="AI edit language" value={speech} onChange={e => setSpeech(e.target.value)}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
-          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} />Send the sound and my notes to the AI server</label>
-          <button type="button" className="btn btn-primary w-full" disabled={!aiConsent || doc.segments.some(s => s.end - s.start < 0.1)} onClick={autoEdit}>Edit it for me</button>
-          {aiDone && <p role="status" className="text-emerald-300">{aiDone}</p>}
-          {doc.post && <div className="rounded-xl border border-white/10 p-3">
-            <label className="block">Post caption<textarea className="field mt-1" rows={5} value={doc.post} onChange={e => patch({ post: e.target.value })} /></label>
-            <button type="button" className="btn mt-2 w-full" onClick={() => navigator.clipboard.writeText(doc.post).then(() => setAiDone('Caption copied.')).catch(() => setAiDone('Copying was blocked. Select the text and copy it.'))}>Copy caption</button>
-          </div>}
-        </section>}
-
-        {seg && <section className="card">
-          <h2 className="mb-2 font-semibold">2. Preview and edit clip {selected + 1}</h2>
-          {url && <Preview doc={doc} seg={seg} src={url} logo={logo} first={thumb(doc.segments[0])} playhead={playhead} player={player} onTime={setTime} onEnd={advance} />}
+      <fieldset disabled={!!busy} className="min-w-0 space-y-3">
+        {seg && <div>
+          {url && <Preview doc={doc} seg={seg} src={url} logo={logo} first={thumb(doc.segments[0])} playhead={playhead} player={player} onTime={setTime} onEnd={advance} onMove={(sid, x, y) => sticker(sid, { x, y })} />}
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            <button type="button" className="btn" disabled={!history.canUndo} onClick={history.undo}>Undo</button>
+            <button type="button" className="btn" aria-label={playing ? 'Stop' : 'Play whole video'} onClick={() => { if (!playing) { setSelected(0); setTime(0) } setPlaying(!playing) }}>{playing ? '■ Stop' : '▶ Play'}</button>
+            <button type="button" className="btn" disabled={!history.canRedo} onClick={history.redo}>Redo</button>
+          </div>
           <Timeline doc={doc} selected={selected} thumb={thumb} onSelect={i => { setPlaying(false); setSelected(i) }} />
-          <button type="button" className="btn mt-2 w-full" onClick={() => { if (!playing) { setSelected(0); setTime(0) } setPlaying(!playing) }}>{playing ? 'Stop' : 'Play whole video'}</button>
-          <p className="mt-1 text-xs text-slate-500">The preview skips transitions and background audio. The export includes them.</p>
+        </div>}
+
+        <div role="tablist" aria-label="Editing tools" className="grid grid-cols-6 gap-1 rounded-2xl border border-white/10 bg-slate-900 p-1">
+          {TABS.map(([k, label, Icon]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`flex min-h-14 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-[11px] ${tab === k ? 'bg-violet-600 text-white' : 'text-slate-400'}`}><Icon size={18} />{label}</button>)}
+        </div>
+
+        {tab === 'edit' && <div className="space-y-3">
+        {seg && <section className="card">
+          <h2 className="mb-2 font-semibold">Clip {selected + 1}</h2>
           {seg.photo ? <label className="mt-2 block text-sm">Show for (seconds)
             <input className="field mt-1" type="number" min="0.5" max="30" step="0.5" value={seg.end} onChange={e => replace([{ ...seg, end: Math.min(30, number(e.target.value)) }])} /></label> : <>
             <p className="mt-2 text-sm text-slate-400">Playhead {clock(time)}</p>
@@ -430,23 +507,121 @@ export default function VideoStudio({ id }: { id: string }) {
           <button type="button" className="btn mt-2 w-full" onClick={() => setSegments(doc.segments.flatMap((s, i) => (i === selected ? [s, { ...s, id: uid() }] : [s])), selected + 1)}>Duplicate clip</button>
         </section>}
 
-        <section className="card grid grid-cols-2 gap-3 text-sm">
-          <h2 className="col-span-2 text-base font-semibold">3. Format</h2>
-          <label>Aspect ratio<select className="field mt-1" value={doc.ratio} onChange={e => patch({ ratio: e.target.value as Ratio })}>
-            <option value="9:16">9:16 TikTok, Reels</option><option value="16:9">16:9 YouTube</option><option value="1:1">1:1 Square</option><option value="4:5">4:5 Portrait</option><option value="original">Original</option></select></label>
-          <label>Fit<select className="field mt-1" value={doc.fit} onChange={e => patch({ fit: e.target.value as EditDoc['fit'] })}><option value="fill">Crop to fill</option><option value="fit">Show all (bars)</option></select></label>
-          {doc.fit === 'fill' && (['focusX', 'focusY'] as const).map(k => <label key={k}>{k === 'focusX' ? 'Crop: left ↔ right' : 'Crop: top ↔ bottom'}
-            <input type="range" min="0" max="1" step="0.05" className="w-full accent-violet-500" value={doc[k]} onChange={e => patch({ [k]: Number(e.target.value) })} /></label>)}
-          <label>Quality<select className="field mt-1" value={doc.quality} onChange={e => patch({ quality: Number(e.target.value) as EditDoc['quality'] })}><option value={480}>480p (fastest)</option><option value={720}>720p</option><option value={1080}>1080p (needs a strong phone)</option></select></label>
-          <label>Speed<select className="field mt-1" aria-label="Speed" value={doc.speed} onChange={e => patch({ speed: Number(e.target.value) })}>{[0.5, 0.75, 1, 1.25, 1.5, 2].map(v => <option key={v} value={v}>{v}×</option>)}</select></label>
-          <label>Look<select className="field mt-1" aria-label="Look" value={doc.look} onChange={e => patch({ look: e.target.value as Look })}>{Object.entries(LOOKS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
-          <label>Subtitle size<select className="field mt-1" aria-label="Subtitle size" value={doc.subSize} onChange={e => patch({ subSize: Number(e.target.value) })}><option value={0.045}>Small</option><option value={0.055}>Medium</option><option value={0.072}>Large</option></select></label>
-          <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.mirror} onChange={e => patch({ mirror: e.target.checked })} />Mirror the picture</label>
-          <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.fade} onChange={e => patch({ fade: e.target.checked })} />Fade through black between clips</label>
+        <section className="card">
+          <h2 className="mb-2 font-semibold">Clips</h2>
+          <label className="btn btn-primary w-full">Upload videos or photos
+            <input type="file" accept="video/*,image/*" multiple className="sr-only" aria-label="Upload videos or photos"
+              onChange={e => { const l = Array.from(e.target.files ?? []); e.target.value = ''; if (l.length) void importFiles(l, true) }} />
+          </label>
+          {!!videos.length && <select className="field mt-2" aria-label="Add from project" value=""
+            onChange={e => { const f = videos.find(v => v.id === e.target.value); if (f) void job(() => addVideo(f)) }}>
+            <option value="">Add a video already in this project…</option>
+            {videos.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>}
+          <ol className="mt-3 space-y-2">
+            {doc.segments.map((s, i) => {
+              const name = files.find(f => f.id === s.fileId)?.name
+              const move = (to: number) => { const a = [...doc.segments]; [a[i], a[to]] = [a[to], a[i]]; setSegments(a, to) }
+              return <li key={s.id} className={`flex items-center gap-2 rounded-xl border p-2 ${i === selected ? 'border-violet-500 bg-violet-500/10' : 'border-white/10'}`}>
+                {thumb(s) && <img src={thumb(s)!.src} alt="" className="size-11 shrink-0 rounded-lg object-cover" />}
+                <button type="button" className="min-h-11 min-w-0 flex-1 cursor-pointer text-left" onClick={() => setSelected(i)} aria-pressed={i === selected}>
+                  <div className="truncate text-sm">{i + 1}. {name}</div>
+                  <div className="text-xs text-slate-400">{s.photo ? `Photo, ${s.end}s` : `${clock(s.start)} – ${clock(s.end)}`}</div>
+                </button>
+                <button type="button" className="btn !px-3" aria-label={`Move clip ${i + 1} up`} disabled={i === 0} onClick={() => move(i - 1)}><ArrowUp size={16} /></button>
+                <button type="button" className="btn !px-3" aria-label={`Move clip ${i + 1} down`} disabled={i === doc.segments.length - 1} onClick={() => move(i + 1)}><ArrowDown size={16} /></button>
+                <button type="button" className="btn btn-danger !px-3" aria-label={`Remove clip ${i + 1}`} onClick={() => setSegments(doc.segments.filter((_, x) => x !== i))}><Trash2 size={16} /></button>
+              </li>
+            })}
+          </ol>
         </section>
 
+        </div>}
+        {tab === 'ai' && <div className="space-y-3">
+        {!!doc.segments.length && <section className="card space-y-3 border-violet-500/60 text-sm">
+          <h2 className="text-base font-semibold">✨ One-tap AI edit</h2>
+          <p className="text-slate-400">Cuts long pauses, adds subtitles, picks a title, look and transitions, and writes your post caption. It works from the sound and your notes; it can’t see the picture.</p>
+          <label className="block">What should it feel like? (optional)<input className="field mt-1" maxLength={400} placeholder="e.g. exciting ad for my bracelets" value={aiNotes} onChange={e => setAiNotes(e.target.value)} /></label>
+          <label className="block">Spoken language<select className="field mt-1" aria-label="AI edit language" value={speech} onChange={e => setSpeech(e.target.value)}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
+          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} />Send the sound and my notes to the AI server</label>
+          <button type="button" className="btn btn-primary w-full" disabled={!aiConsent || doc.segments.some(s => s.end - s.start < 0.1)} onClick={autoEdit}>Edit it for me</button>
+          {doc.post && <div className="rounded-xl border border-white/10 p-3">
+            <label className="block">Post caption<textarea className="field mt-1" rows={5} value={doc.post} onChange={e => patch({ post: e.target.value })} /></label>
+            <button type="button" className="btn mt-2 w-full" onClick={() => navigator.clipboard.writeText(doc.post).then(() => setAiDone('Caption copied.')).catch(() => setAiDone('Copying was blocked. Select the text and copy it.'))}>Copy caption</button>
+          </div>}
+        </section>}
+
+        {!!doc.segments.length && <section className="card space-y-3 text-sm">
+          <h2 className="text-base font-semibold">AI short clip</h2>
+          <p className="text-slate-400">Picks the best spoken parts of a long video and adds pop-up captions.</p>
+          <label className="block">Length<select className="field mt-1" aria-label="Short length" value={shortLength} onChange={e => setShortLength(Number(e.target.value))}>{[15, 30, 60, 90].map(n => <option key={n} value={n}>About {n} seconds</option>)}</select></label>
+          <button type="button" className="btn btn-primary w-full" disabled={!aiConsent} onClick={makeShort}>Make short clip</button>
+          {!aiConsent && <p className="text-xs text-slate-500">Tick the consent box above first.</p>}
+        </section>}
+        {!!doc.segments.length && <section className="card space-y-3 text-sm">
+          <h2 className="text-base font-semibold">Tell the AI what to change</h2>
+          <textarea className="field" rows={2} maxLength={500} aria-label="Instruction for the AI" placeholder="e.g. cut the first 5 seconds, speed it up and add a 🔥 at the start" value={order} onChange={e => setOrder(e.target.value)} />
+          <button type="button" className="btn btn-primary w-full" disabled={!order.trim()} onClick={doOrder}>Do it</button>
+          <p className="text-xs text-slate-500">Your words and any captions are sent to the AI. It can’t see the picture.</p>
+        </section>}
+        {aiDone && <p role="status" className="card text-sm text-emerald-300">{aiDone}</p>}
+        {!doc.segments.length && <p className="card text-sm text-slate-400">Add a video first, under Edit.</p>}
+        </div>}
+        {tab === 'captions' && <div>
         <section className="card space-y-3 text-sm">
-          <h2 className="text-base font-semibold">4. Text and subtitles</h2>
+          <h2 className="text-base font-semibold">Captions</h2>
+          <div className="space-y-2 rounded-xl border border-violet-500/40 p-3">
+            <h3 className="font-semibold">Auto subtitles (AI)</h3>
+            <label className="block">Spoken language<select className="field mt-1" value={speech} onChange={e => setSpeech(e.target.value)}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
+            <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={consent} onChange={e => setConsent(e.target.checked)} />Send the sound of these clips to the AI server to be transcribed</label>
+            <button type="button" className="btn btn-primary w-full" disabled={!consent || !doc.segments.length || doc.segments.some(s => s.end - s.start < 0.1)} onClick={autoSubtitles}>Make subtitles</button>
+            {subNote && <p role="status" className="text-emerald-300">{subNote}</p>}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label>Style of words<select className="field mt-1" value={doc.captionMode} onChange={e => patch({ captionMode: e.target.value as EditDoc['captionMode'] })}><option value="lines">Full lines</option><option value="pop">Pop-up words (TikTok)</option></select></label>
+            <label>Subtitle size<select className="field mt-1" aria-label="Subtitle size" value={doc.subSize} onChange={e => patch({ subSize: Number(e.target.value) })}><option value={0.045}>Small</option><option value={0.055}>Medium</option><option value={0.072}>Large</option></select></label>
+          </div>
+          {doc.subtitles.map((c, i) => <div key={c.id} className="rounded-xl border border-white/10 p-2">
+            <textarea className="field" rows={2} aria-label={`Subtitle ${i + 1} text`} placeholder="Subtitle text" value={c.text} onChange={e => cue(c.id, { text: e.target.value })} />
+            <div className="mt-2 flex items-end gap-2">
+              {(['start', 'end'] as const).map(k => <label key={k} className="min-w-0 flex-1 capitalize">{k}
+                <input className="field" type="number" step="0.1" min="0" aria-label={`Subtitle ${i + 1} ${k}`} value={c[k]} onChange={e => cue(c.id, { [k]: number(e.target.value) })} /></label>)}
+              <button type="button" className="btn btn-danger !px-3" aria-label={`Delete subtitle ${i + 1}`} onClick={() => patch({ subtitles: doc.subtitles.filter(x => x.id !== c.id) })}><Trash2 size={16} /></button>
+            </div>
+          </div>)}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn" onClick={() => { const start = Math.round(playhead * 10) / 10; patch({ subtitles: [...doc.subtitles, { id: uid(), start, end: start + 2, text: '' }] }) }}>Add subtitle</button>
+            <label className="btn">Import SRT<input type="file" accept=".srt,.vtt" className="sr-only" aria-label="Import SRT" onChange={async e => {
+              const f = e.target.files?.[0]; e.target.value = ''
+              if (!f) return
+              const cues = parseSrt(await f.text())
+              if (!cues.length) return setError('No subtitles found in that file.')
+              setError(''); patch({ subtitles: [...doc.subtitles, ...cues.map(c => ({ ...c, id: uid() }))] })
+            }} /></label>
+          </div>
+          {!!doc.subtitles.length && <button type="button" className="btn w-full" onClick={() => download(new Blob([toSrt(doc.subtitles)], { type: 'text/plain' }), 'subtitles.srt')}>Download SRT</button>}
+          <p className="text-xs text-slate-500">Times are seconds in the finished video. If you change clips or speed afterwards, check the timing. Text colours are under Text.</p>
+        </section>
+        </div>}
+        {tab === 'text' && <div>
+        <section className="card space-y-3 text-sm">
+          <h2 className="text-base font-semibold">Text, stickers and logo</h2>
+          <div>
+            <p className="mb-1">Stickers (added where the preview is now)</p>
+            <div className="flex flex-wrap gap-2">{STICKERS.map(s => <button key={s} type="button" className="btn !px-3" aria-label={`Add sticker ${s}`} disabled={!doc.segments.length} onClick={() => addSticker(s)}>{s}</button>)}</div>
+            <button type="button" className="btn mt-2 w-full" disabled={!doc.segments.length} onClick={() => addSticker('Your text')}>Add timed text</button>
+          </div>
+          {doc.stickers.map((s, i) => <div key={s.id} className="space-y-2 rounded-xl border border-white/10 p-2">
+            <input className="field" maxLength={60} aria-label={`Sticker ${i + 1} text`} value={s.text} onChange={e => sticker(s.id, { text: e.target.value })} />
+            <div className="flex items-end gap-2">
+              {(['start', 'end'] as const).map(k => <label key={k} className="min-w-0 flex-1 capitalize">{k}
+                <input className="field" type="number" step="0.1" min="0" aria-label={`Sticker ${i + 1} ${k}`} value={s[k]} onChange={e => sticker(s.id, { [k]: number(e.target.value) })} /></label>)}
+              <button type="button" className="btn btn-danger !px-3" aria-label={`Delete sticker ${i + 1}`} onClick={() => patch({ stickers: doc.stickers.filter(x => x.id !== s.id) })}><Trash2 size={16} /></button>
+            </div>
+            <label className="block">Size<input type="range" min="0.05" max="0.25" step="0.01" className="w-full accent-violet-500" value={s.size} onChange={e => sticker(s.id, { size: Number(e.target.value) })} /></label>
+            <label className="block">Up and down<input type="range" min="0.05" max="0.95" step="0.01" className="w-full accent-violet-500" value={s.y} onChange={e => sticker(s.id, { y: Number(e.target.value) })} /></label>
+          </div>)}
+          {!!doc.stickers.length && <p className="text-xs text-slate-500">You can also drag a sticker on the preview.</p>}
           <label className="block">Title text (whole video)<input className="field mt-1" maxLength={120} value={doc.title} onChange={e => patch({ title: e.target.value })} /></label>
           <label className="block">Text style<select className="field mt-1" value={doc.textStyle} onChange={e => patch({ textStyle: e.target.value as TextStyle })}><option value="box">White on dark box</option><option value="outline">White with outline</option><option value="yellow">Yellow with outline</option><option value="brand">White on purple box</option></select></label>
           <label className="btn w-full">{doc.logoId ? 'Change logo' : 'Add your logo'}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" aria-label="Upload logo"
@@ -461,41 +636,28 @@ export default function VideoStudio({ id }: { id: string }) {
             <button type="button" className="btn btn-danger w-full" onClick={() => patch({ logoId: '' })}>Remove logo</button>
           </>}
           <label className="block">Title position<select className="field mt-1" value={doc.titlePos} onChange={e => patch({ titlePos: e.target.value as EditDoc['titlePos'] })}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
-          {doc.subtitles.map((c, i) => <div key={c.id} className="rounded-xl border border-white/10 p-2">
-            <textarea className="field" rows={2} aria-label={`Subtitle ${i + 1} text`} placeholder="Subtitle text" value={c.text} onChange={e => cue(c.id, { text: e.target.value })} />
-            <div className="mt-2 flex items-end gap-2">
-              {(['start', 'end'] as const).map(k => <label key={k} className="min-w-0 flex-1 capitalize">{k}
-                <input className="field" type="number" step="0.1" min="0" aria-label={`Subtitle ${i + 1} ${k}`} value={c[k]} onChange={e => cue(c.id, { [k]: number(e.target.value) })} /></label>)}
-              <button type="button" className="btn btn-danger !px-3" aria-label={`Delete subtitle ${i + 1}`} onClick={() => patch({ subtitles: doc.subtitles.filter(x => x.id !== c.id) })}><Trash2 size={16} /></button>
-            </div>
-          </div>)}
-          <div className="space-y-2 rounded-xl border border-violet-500/40 p-3">
-            <h3 className="font-semibold">Auto subtitles (AI)</h3>
-            <label className="block">Spoken language<select className="field mt-1" value={speech} onChange={e => setSpeech(e.target.value)}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
-            <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={consent} onChange={e => setConsent(e.target.checked)} />Send the sound of these clips to the AI server to be transcribed</label>
-            <button type="button" className="btn btn-primary w-full" disabled={!consent || !doc.segments.length || doc.segments.some(s => s.end - s.start < 0.1)} onClick={autoSubtitles}>Make subtitles</button>
-            {subNote && <p role="status" className="text-emerald-300">{subNote}</p>}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" className="btn" onClick={() => { const start = Math.round(playhead * 10) / 10; patch({ subtitles: [...doc.subtitles, { id: uid(), start, end: start + 2, text: '' }] }) }}>Add subtitle</button>
-            <label className="btn">Import SRT<input type="file" accept=".srt,.vtt" className="sr-only" aria-label="Import SRT" onChange={async e => {
-              const f = e.target.files?.[0]; e.target.value = ''
-              if (!f) return
-              const cues = parseSrt(await f.text())
-              if (!cues.length) return setError('No subtitles found in that file.')
-              setError(''); patch({ subtitles: [...doc.subtitles, ...cues.map(c => ({ ...c, id: uid() }))] })
-            }} /></label>
-          </div>
-          {!!doc.subtitles.length && <button type="button" className="btn w-full" onClick={() => download(new Blob([toSrt(doc.subtitles)], { type: 'text/plain' }), 'subtitles.srt')}>Download SRT</button>}
-          <p className="text-xs text-slate-500">Times are seconds in the finished video. If you change clips or speed afterwards, check the timing.</p>
         </section>
-
+        </div>}
+        {tab === 'audio' && <div className="space-y-3">
         <section className="card space-y-3 text-sm">
-          <h2 className="text-base font-semibold">5. Sound</h2>
+          <h2 className="text-base font-semibold">Voiceover</h2>
+          <button type="button" className="btn btn-primary w-full" onClick={() => (recording ? recorder.current?.stop() : void record())}>{recording ? 'Stop recording' : 'Record my voice'}</button>
+          <label className="block">Or type words for an AI voice (English)<textarea className="field mt-1" rows={3} maxLength={MAX_SCRIPT} value={script} onChange={e => setScript(e.target.value)} /></label>
+          <label className="block">AI voice<select className="field mt-1" value={voice} onChange={e => setVoice(e.target.value)}>{VOICES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select></label>
+          <button type="button" className="btn w-full" disabled={!script.trim() || recording} onClick={aiVoice}>Make AI voice</button>
+          <p className="text-xs text-slate-500">The words you type are sent to the AI provider. Recordings stay on your phone.</p>
+          {voiceFile && <>
+            {voiceUrl && <audio src={voiceUrl} controls aria-label="Voiceover preview" className="w-full" />}
+            <label className="block">Starts at (seconds)<input type="number" min="0" step="0.5" className="field mt-1" value={doc.voiceStart} onChange={e => patch({ voiceStart: number(e.target.value) })} /></label>
+            <label className="block">Voice volume {Math.round(doc.voiceVolume * 100)}%<input type="range" min="0" max="2" step="0.1" className="w-full accent-violet-500" value={doc.voiceVolume} onChange={e => patch({ voiceVolume: Number(e.target.value) })} /></label>
+            <button type="button" className="btn btn-danger w-full" onClick={() => patch({ voiceId: '' })}>Remove voiceover</button>
+          </>}
+        </section>
+        <section className="card space-y-3 text-sm">
+          <h2 className="text-base font-semibold">Sound</h2>
           <label className="block">Original volume {Math.round(doc.volume * 100)}%<input type="range" min="0" max="2" step="0.1" className="w-full accent-violet-500" value={doc.volume} onChange={e => patch({ volume: Number(e.target.value) })} /></label>
           <label className="block">Background audio<select className="field mt-1" value={doc.musicId} onChange={e => patch({ musicId: e.target.value, musicRights: false })}>
             <option value="">None</option>{audios.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <p className="text-xs text-slate-500">For a voiceover, make one in <a className="underline" href="#/audio">Voice Studio</a>, save it to this project, then pick it here.</p>
           <label className="btn w-full">Upload audio<input type="file" accept="audio/*" className="sr-only" aria-label="Upload audio"
             onChange={e => { const l = Array.from(e.target.files ?? []); e.target.value = ''; if (l.length) void importFiles(l, false) }} /></label>
           {doc.musicId && <>
@@ -503,29 +665,24 @@ export default function VideoStudio({ id }: { id: string }) {
             <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={doc.musicRights} onChange={e => patch({ musicRights: e.target.checked })} />I have the right to use this audio</label>
           </>}
         </section>
-      </fieldset>
-
-      <section className="card mt-4">
-        <h2 className="mb-2 font-semibold">6. Export</h2>
-        <ErrorNote text={error} />
-        {note && <p role="status" className="mb-2 text-sm text-emerald-300">{note}</p>}
-        {busy ? <div role="status">
-          <p className="text-sm text-violet-300">{busy.text}{busy.fraction !== undefined && ` ${Math.round(busy.fraction * 100)}%`}</p>
-          {busy.fraction !== undefined && <progress className="mt-2 w-full accent-violet-500" value={busy.fraction} max={1} />}
-          <p className="my-2 text-xs text-slate-400">Keep this screen open. Phones can take several minutes.</p>
-          <button type="button" className="btn w-full" onClick={() => { engine.current?.abort(); stop.current?.abort() }}>Cancel</button>
-        </div> : <button type="button" className="btn btn-primary w-full" disabled={!doc.segments.length || doc.segments.some(s => s.end - s.start < 0.1)} onClick={exportVideo}>Export MP4</button>}
-        {out && <div className="mt-3">
-          <video src={out.url} controls playsInline aria-label="Exported video" className="max-h-[60dvh] w-full rounded-xl bg-black" />
-          <p className="my-2 text-sm text-slate-400">{out.name} · {formatBytes(out.blob.size)}</p>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" className="btn btn-primary" onClick={() => download(out.blob, out.name)}>Download</button>
-            <button type="button" className="btn" onClick={() => job(async () => {
-              await addFile(id, new File([out.blob], out.name, { type: 'video/mp4' })); setFiles(await listFiles(id)); setNote('Saved to the project.')
-            })}>Save to project</button>
-          </div>
         </div>}
-      </section>
+        {tab === 'format' && <div>
+        <section className="card grid grid-cols-2 gap-3 text-sm">
+          <h2 className="col-span-2 text-base font-semibold">Format</h2>
+          <label>Aspect ratio<select className="field mt-1" value={doc.ratio} onChange={e => patch({ ratio: e.target.value as Ratio })}>
+            <option value="9:16">9:16 TikTok, Reels</option><option value="16:9">16:9 YouTube</option><option value="1:1">1:1 Square</option><option value="4:5">4:5 Portrait</option><option value="original">Original</option></select></label>
+          <label>Fit<select className="field mt-1" value={doc.fit} onChange={e => patch({ fit: e.target.value as EditDoc['fit'] })}><option value="fill">Crop to fill</option><option value="fit">Show all (bars)</option></select></label>
+          {doc.fit === 'fill' && (['focusX', 'focusY'] as const).map(k => <label key={k}>{k === 'focusX' ? 'Crop: left ↔ right' : 'Crop: top ↔ bottom'}
+            <input type="range" min="0" max="1" step="0.05" className="w-full accent-violet-500" value={doc[k]} onChange={e => patch({ [k]: Number(e.target.value) })} /></label>)}
+          <label>Quality<select className="field mt-1" value={doc.quality} onChange={e => patch({ quality: Number(e.target.value) as EditDoc['quality'] })}><option value={480}>480p (fastest)</option><option value={720}>720p</option><option value={1080}>1080p (needs a strong phone)</option></select></label>
+          <label>Speed<select className="field mt-1" aria-label="Speed" value={doc.speed} onChange={e => patch({ speed: Number(e.target.value) })}>{[0.5, 0.75, 1, 1.25, 1.5, 2].map(v => <option key={v} value={v}>{v}×</option>)}</select></label>
+          <label>Look<select className="field mt-1" aria-label="Look" value={doc.look} onChange={e => patch({ look: e.target.value as Look })}>{Object.entries(LOOKS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+          <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.mirror} onChange={e => patch({ mirror: e.target.checked })} />Mirror the picture</label>
+          <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.fade} onChange={e => patch({ fade: e.target.checked })} />Fade through black between clips</label>
+        </section>
+
+        </div>}
+      </fieldset>
     </>
   )
 }

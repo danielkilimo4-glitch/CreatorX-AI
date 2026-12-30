@@ -1,8 +1,8 @@
 /** Video Studio pieces: undo history, clip pictures, the timeline and the live preview. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { readFile, type FileMeta } from './lib/db'
-import { outputSize, segmentLength, speedOf, LOOKS, type EditDoc, type Segment } from './lib/video/build'
-import { cornerXY, textImage, titleTop } from './lib/video/render'
+import { captionCues, outputSize, segmentLength, speedOf, LOOKS, type EditDoc, type Segment } from './lib/video/build'
+import { cornerXY, stickerImage, textImage, titleTop } from './lib/video/render'
 
 /** Changes made close together count as one step. */
 export function useHistory(doc: EditDoc, restore: (d: EditDoc) => void) {
@@ -90,12 +90,13 @@ export function Timeline({ doc, selected, thumb, onSelect }: { doc: EditDoc; sel
 interface Over { src: string; top: number }
 
 /** The clip as it will be framed, with the text and logo on top. */
-export function Preview({ doc, seg, src, logo, first, playhead, player, onTime, onEnd }: {
+export function Preview({ doc, seg, src, logo, first, playhead, player, onTime, onEnd, onMove }: {
   doc: EditDoc; seg: Segment; src: string; logo: string; first?: Thumb; playhead: number
   player: React.RefObject<HTMLVideoElement | null>; onTime: (t: number) => void; onEnd: () => void
+  onMove: (id: string, x: number, y: number) => void
 }) {
   const [W, H] = outputSize(doc.ratio, 360, { duration: 0, width: first?.width || 9, height: first?.height || 16, hasAudio: false })
-  const cue = doc.subtitles.filter(c => playhead >= c.start - 0.01 && playhead < c.end).map(c => c.text.trim()).filter(Boolean)
+  const cue = captionCues(doc).filter(c => playhead >= c.start - 0.01 && playhead < c.end).map(c => c.text.trim()).filter(Boolean)
   const title = doc.title.trim(), cues = cue.join('\n')
   const [over, setOver] = useState<Over[]>([])
   useEffect(() => {
@@ -111,16 +112,36 @@ export function Preview({ doc, seg, src, logo, first, playhead, player, onTime, 
     ]).then(o => { if (live) setOver(o) }).catch(() => {})
     return () => { live = false }
   }, [title, cues, W, H, doc.textStyle, doc.titlePos, doc.subSize])
+  const box = useRef<HTMLDivElement>(null)
+  const showing = doc.stickers.filter(s => s.text.trim() && playhead >= s.start - 0.01 && playhead < s.end)
+  const shownKey = JSON.stringify(showing.map(s => [s.id, s.text, s.size]))
+  const [images, setImages] = useState<Record<string, { src: string; w: number }>>({})
+  useEffect(() => {
+    let live = true
+    Promise.all(showing.map(async s => {
+      const img = await stickerImage(s.text.trim(), W, H, s.size, doc.textStyle)
+      const data = await new Promise<string>(r => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsDataURL(img.blob) })
+      return [s.id, { src: data, w: img.width / W * 100 }] as const
+    })).then(all => { if (live) setImages(Object.fromEntries(all)) }).catch(() => {})
+    return () => { live = false }
+  }, [shownKey, W, H, doc.textStyle])
+  const drag = (id: string) => (e: React.PointerEvent) => {
+    const r = box.current!.getBoundingClientRect(), at = (v: number) => Math.round(Math.min(0.97, Math.max(0.03, v)) * 100) / 100
+    onMove(id, at((e.clientX - r.left) / r.width), at((e.clientY - r.top) / r.height))
+  }
   const style: React.CSSProperties = { objectFit: doc.fit === 'fill' ? 'cover' : 'contain', objectPosition: `${doc.focusX * 100}% ${doc.focusY * 100}%`, filter: LOOKS[doc.look]?.css, transform: doc.mirror ? 'scaleX(-1)' : undefined }
   const left = cornerXY(doc.logoPos, doc.logoSize * 100, 0, 100, 0)[0]
   const bottom = doc.logoPos.startsWith('b')
   return (
-    <div className="relative mx-auto overflow-hidden rounded-xl bg-black" style={{ aspectRatio: `${W} / ${H}`, width: `min(100%, ${(50 * W / H).toFixed(1)}dvh)` }}>
+    <div ref={box} className="relative mx-auto overflow-hidden rounded-xl bg-black" style={{ aspectRatio: `${W} / ${H}`, width: `min(100%, ${(50 * W / H).toFixed(1)}dvh)` }}>
       {seg.photo ? <img src={src} alt="Photo clip" className="size-full" style={style} />
         : <video ref={player} src={src} controls playsInline className="size-full" style={style}
           onTimeUpdate={e => onTime(e.currentTarget.currentTime)} onSeeked={e => onTime(e.currentTarget.currentTime)} onEnded={onEnd}
           onLoadedMetadata={e => { e.currentTarget.currentTime = seg.start; e.currentTarget.playbackRate = speedOf(seg, doc.speed) }} />}
       {over.map((o, i) => <img key={i} src={o.src} alt="" data-testid="text-preview" className="pointer-events-none absolute left-0 w-full" style={{ top: `${o.top}%` }} />)}
+      {showing.map(s => images[s.id] && <img key={s.id} src={images[s.id].src} alt={`Sticker ${s.text}`} draggable={false}
+        className="absolute -translate-x-1/2 -translate-y-1/2 cursor-move touch-none select-none" style={{ left: `${s.x * 100}%`, top: `${s.y * 100}%`, width: `${images[s.id].w}%` }}
+        onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(s.id)(e) }} />)}
       {logo && <img src={logo} alt="Your logo" className="pointer-events-none absolute" style={{ width: `${doc.logoSize * 100}%`, left: `${left}%`, ...(bottom ? { bottom: `${4 * W / H}%` } : { top: `${4 * W / H}%` }) }} />}
     </div>
   )
