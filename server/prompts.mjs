@@ -20,6 +20,10 @@ Be a proactive creative partner: when a request is clear, deliver a finished dra
 
 export function writingPrompt(i) {
   const s = (v, max = 200) => String(v ?? '').slice(0, max)
+  if (i.kind === 'video') return [
+    { role: 'system', content: 'You are a short-video editor. From the spoken words and the owner’s notes, choose the editing style. Reply with JSON only, no code fences: {"title":"","caption":"","hashtags":"","look":"none|bright|vivid|warm|cinema|mono","speed":1,"transition":"none|black|white|slide","textStyle":"box|outline|yellow|brand","ratio":"9:16|16:9|1:1|4:5"}. title is a short on-screen hook of at most 6 words. caption is the post text, ready to paste. speed is 0.75, 1, 1.25 or 1.5 and stays 1 unless the notes ask. ratio is 9:16 unless the notes ask. Never invent prices, names, discounts or facts.' },
+    { role: 'user', content: `Write in ${i.language === 'Kiswahili' ? 'Kiswahili' : 'English'}.\nVideo name: ${s(i.topic)}\nOwner’s notes: ${s(i.audience, 500) || 'none'}\nSpoken words: ${s(i.text, 4000) || '(no speech)'}` },
+  ]
   if (i.kind === 'campaign') return [
     { role: 'system', content: 'You plan social media campaigns for small businesses in Kenya. Reply with JSON only, no code fences: {"goal":"","audience":"","message":"","posts":[{"platform":"","shoot":"","caption":"","hashtags":""}]}. goal, audience and message are one short sentence each. Give 6 posts that build from awareness to buying, using only the listed platforms. shoot is a short instruction to the owner on what to photograph or film. caption is only the finished words followers will read, ready to paste: no instructions, no labels such as Hook or Caption, no hashtags, and it opens with an attention-grabbing line. Never invent prices, discounts, statistics, testimonials or facts; use [brackets] for anything the owner must fill in.' },
     { role: 'user', content: `Write in ${i.language === 'Kiswahili' ? 'Kiswahili' : 'English'}.\nCampaign: ${s(i.topic)}\nPlatforms: ${s(i.platform)}\n${s(i.text, 3000)}` },

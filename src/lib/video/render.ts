@@ -1,9 +1,9 @@
 import { listFiles, readFile, type FileMeta } from '../db'
 import type { Engine } from './engine'
-import { concatArgs, musicArgs, offsetOf, outputSize, parseInfo, segmentArgs, segmentLength, type EditDoc, type Info, type Overlay } from './build'
+import { concatArgs, musicArgs, offsetOf, outputSize, parseInfo, segmentArgs, segmentLength, type EditDoc, type TextStyle, type Info, type Overlay } from './build'
 
-/** Draws text to a transparent PNG, so any device font and language works. */
-async function textImage(text: string, W: number, H: number, scale: number) {
+/** Draws text to a transparent PNG, so any device font and language works. The preview uses it too. */
+export async function textImage(text: string, W: number, H: number, scale: number, style: TextStyle = 'box') {
   const size = Math.round(Math.min(W, H) * scale), pad = Math.round(size * 0.35), line = Math.round(size * 1.25)
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!
   const font = `700 ${size}px system-ui, Roboto, sans-serif`
@@ -22,12 +22,43 @@ async function textImage(text: string, W: number, H: number, scale: number) {
   ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   lines.forEach((l, i) => {
     const y = pad + line * i + line / 2, width = Math.min(ctx.measureText(l).width, W * 0.92)
-    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect((W - width) / 2 - pad, y - line / 2, width + pad * 2, line)
-    ctx.fillStyle = '#fff'; ctx.fillText(l, W / 2, y, W * 0.92)
+    if (style === 'box' || style === 'brand') {
+      ctx.fillStyle = style === 'box' ? 'rgba(0,0,0,.6)' : '#7c3aed'; ctx.fillRect((W - width) / 2 - pad, y - line / 2, width + pad * 2, line)
+    } else { ctx.strokeStyle = '#000'; ctx.lineWidth = size * 0.18; ctx.lineJoin = 'round'; ctx.strokeText(l, W / 2, y, W * 0.92) }
+    ctx.fillStyle = style === 'yellow' ? '#fde047' : '#fff'; ctx.fillText(l, W / 2, y, W * 0.92)
   })
   const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/png'))
   if (!blob) throw new Error('Couldn’t draw the text overlay.')
   return { blob, height: canvas.height }
+}
+
+/** Photos are redrawn upright and no larger than the video needs, to save memory. */
+export async function photoImage(blob: Blob, max = 2160) {
+  const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
+  const k = Math.min(1, max / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(2, Math.round(bitmap.width * k)); canvas.height = Math.max(2, Math.round(bitmap.height * k))
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close()
+  const out = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.92))
+  if (!out) throw new Error('Couldn’t read this photo.')
+  return { blob: out, width: canvas.width, height: canvas.height }
+}
+
+/** The logo at the size it appears on a video W pixels wide. */
+export async function logoImage(blob: Blob, W: number, size: number) {
+  const bitmap = await createImageBitmap(blob)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(2, Math.round(W * size)); canvas.height = Math.max(2, Math.round(canvas.width * bitmap.height / bitmap.width))
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close()
+  const out = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/png'))
+  if (!out) throw new Error('Couldn’t read the logo.')
+  return { blob: out, width: canvas.width, height: canvas.height }
+}
+
+export const titleTop = (pos: EditDoc['titlePos'], h: number, H: number) => (pos === 'top' ? H * 0.08 : pos === 'middle' ? (H - h) / 2 : H * 0.74 - h)
+export const cornerXY = (pos: EditDoc['logoPos'], w: number, h: number, W: number, H: number) => {
+  const m = Math.round(W * 0.04)
+  return [pos.endsWith('l') ? m : W - w - m, pos.startsWith('t') ? m : H - h - m]
 }
 
 export async function load(engine: Engine, file: FileMeta, name: string): Promise<Info> {
@@ -51,7 +82,12 @@ export async function renderVideo(engine: Engine, projectId: string, doc: EditDo
       progress(`Reading ${file.name}…`)
       const name = `in${sources.size}`
       made.push(name)
-      const info = await load(engine, file, name)
+      let info: Info
+      if (seg.photo) {
+        const photo = await photoImage(await readFile(file))
+        await engine.write(name, photo.blob)
+        info = { duration: 0, width: photo.width, height: photo.height, hasAudio: false }
+      } else info = await load(engine, file, name)
       if (!info.width) throw new Error(`${file.name} has no readable video.`)
       sources.set(seg.fileId, { name, info })
     }
@@ -62,14 +98,22 @@ export async function renderVideo(engine: Engine, projectId: string, doc: EditDo
       const overlays: Overlay[] = []
       const images: string[] = []
       const addText = async (text: string, scale: number, pos: (h: number) => number, window?: [number, number]) => {
-        const img = await textImage(text, W, H, scale), name = `t${index}_${overlays.length}.png`
+        const img = await textImage(text, W, H, scale, doc.textStyle), name = `t${index}_${overlays.length}.png`
         await put(name, img.blob); images.push(name)
         overlays.push({ file: name, y: Math.round(pos(img.height)), from: window?.[0], to: window?.[1] })
       }
-      if (doc.title.trim()) await addText(doc.title.trim(), 0.075, h => doc.titlePos === 'top' ? H * 0.08 : doc.titlePos === 'middle' ? (H - h) / 2 : H * 0.74 - h)
+      if (doc.title.trim()) await addText(doc.title.trim(), 0.075, h => titleTop(doc.titlePos, h, H))
       for (const cue of doc.subtitles) {
         const from = Math.max(0, cue.start - at), to = Math.min(len, cue.end - at)
         if (to - from > 0.03 && cue.text.trim()) await addText(cue.text.trim(), doc.subSize || 0.055, h => H * 0.9 - h, [from, to])
+      }
+      if (doc.logoId) {
+        const meta = files.get(doc.logoId)
+        if (!meta) throw new Error('The logo file was deleted. Choose it again or remove it.')
+        const logo = await logoImage(await readFile(meta), W, doc.logoSize), name = `logo${index}.png`
+        const [x, y] = cornerXY(doc.logoPos, logo.width, logo.height, W, H)
+        await put(name, logo.blob); images.push(name)
+        overlays.push({ file: name, x: Math.round(x), y: Math.round(y) })
       }
       const source = sources.get(seg.fileId)!, output = `part${index}.mp4`
       made.push(output)

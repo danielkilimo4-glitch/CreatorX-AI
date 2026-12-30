@@ -1,6 +1,10 @@
 /** Pure functions that turn an edit into FFmpeg arguments. No browser APIs, so they are unit-testable. */
 export type Ratio = 'original' | '9:16' | '16:9' | '1:1' | '4:5'
-export interface Segment { id: string; fileId: string; start: number; end: number }
+export type Transition = 'none' | 'black' | 'white' | 'slide'
+export type TextStyle = 'box' | 'outline' | 'yellow' | 'brand'
+export type Corner = 'tl' | 'tr' | 'bl' | 'br'
+/** speed, volume and transition are only set when a clip differs from the whole video. */
+export interface Segment { id: string; fileId: string; start: number; end: number; photo?: boolean; speed?: number; volume?: number; transition?: Transition }
 export interface Cue { id: string; start: number; end: number; text: string }
 export interface EditDoc {
   segments: Segment[]; ratio: Ratio; fit: 'fill' | 'fit'; focusX: number; focusY: number
@@ -8,6 +12,9 @@ export interface EditDoc {
   title: string; titlePos: 'top' | 'middle' | 'bottom'; subtitles: Cue[]
   musicId: string; musicVolume: number; musicRights: boolean
   look: Look; mirror: boolean; subSize: number
+  textStyle: TextStyle; logoId: string; logoPos: Corner; logoSize: number
+  /** Post caption written by the AI edit. */
+  post: string
 }
 /** Colour looks: the FFmpeg filter used on export and a close CSS match for the preview. */
 export const LOOKS = {
@@ -24,10 +31,13 @@ export interface Info { duration: number; width: number; height: number; hasAudi
 export const emptyDoc = (): EditDoc => ({
   segments: [], ratio: '9:16', fit: 'fill', focusX: 0.5, focusY: 0.5, quality: 720, speed: 1, fade: false, volume: 1,
   title: '', titlePos: 'top', subtitles: [], musicId: '', musicVolume: 0.3, musicRights: false,
-  look: 'none', mirror: false, subSize: 0.055,
+  look: 'none', mirror: false, subSize: 0.055, textStyle: 'box', logoId: '', logoPos: 'tr', logoSize: 0.2, post: '',
 })
 
-export const segmentLength = (s: Segment, speed: number) => Math.max(0, s.end - s.start) / speed
+export const speedOf = (s: Segment, speed: number) => (s.photo ? 1 : s.speed ?? speed)
+export const segmentLength = (s: Segment, speed: number) => Math.max(0, s.end - s.start) / speedOf(s, speed)
+/** The transition at the start of clip i. The old "fade between clips" switch still counts. */
+export const transitionAt = (d: EditDoc, i: number): Transition => (i <= 0 || i >= d.segments.length ? 'none' : d.segments[i].transition ?? (d.fade ? 'black' : 'none'))
 export const totalLength = (d: EditDoc) => d.segments.reduce((t, s) => t + segmentLength(s, d.speed), 0)
 export const offsetOf = (d: EditDoc, index: number) => d.segments.slice(0, index).reduce((t, s) => t + segmentLength(s, d.speed), 0)
 
@@ -50,33 +60,42 @@ export function parseInfo(log: string): Info {
   }
 }
 
-export interface Overlay { file: string; y: number; from?: number; to?: number }
+export interface Overlay { file: string; x?: number; y: number; from?: number; to?: number }
 const n = (x: number) => x.toFixed(3)
 
 /** Render one timeline segment to a normalised MP4 so that segments can be joined without re-encoding. */
 export function segmentArgs(o: { doc: EditDoc; seg: Segment; input: string; info: Info; size: [number, number]; overlays: Overlay[]; index: number; count: number; output: string }) {
   const { doc, seg, input, info, size: [W, H], overlays, index, count, output } = o
-  const len = segmentLength(seg, doc.speed)
-  const args = ['-ss', n(seg.start), '-t', n(seg.end - seg.start), '-i', input]
+  const len = segmentLength(seg, doc.speed), speed = speedOf(seg, doc.speed), volume = seg.volume ?? doc.volume
+  const args = seg.photo ? ['-loop', '1', '-framerate', '30', '-t', n(len), '-i', input] : ['-ss', n(seg.start), '-t', n(seg.end - seg.start), '-i', input]
   for (const ov of overlays) args.push('-i', ov.file)
   if (!info.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo')
 
   const frame = doc.fit === 'fill'
     ? `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${W}:${H}:(iw-ow)*${doc.focusX}:(ih-oh)*${doc.focusY}`
     : `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black`
-  const v = [frame, ...(doc.mirror ? ['hflip'] : []), ...(LOOKS[doc.look]?.ffmpeg ? [LOOKS[doc.look].ffmpeg] : []), 'setsar=1', `setpts=(PTS-STARTPTS)/${doc.speed}`, 'fps=30']
-  const fadeIn = doc.fade && index > 0, fadeOut = doc.fade && index < count - 1
+  const v = [frame, ...(doc.mirror ? ['hflip'] : []), ...(LOOKS[doc.look]?.ffmpeg ? [LOOKS[doc.look].ffmpeg] : []), 'setsar=1', `setpts=(PTS-STARTPTS)/${speed}`, 'fps=30']
+  const into = index > 0 ? seg.transition ?? (doc.fade ? 'black' : 'none') : 'none'
+  const next = doc.segments[index + 1]
+  const after = index < count - 1 ? next?.transition ?? (doc.fade ? 'black' : 'none') : 'none'
+  const fadeIn = into === 'black' || into === 'white', fadeOut = after === 'black' || after === 'white'
   const fd = Math.min(0.3, len / 2)
   const graph = [`[0:v]${v.join(',')}[v0]`]
+  let top = 'v0'
+  if (into === 'slide') {
+    graph.push(`color=c=black:s=${W}x${H}:r=30:d=${n(len)}[bg]`, `[bg][v0]overlay=x='max(0,W*(1-t/${n(Math.min(0.4, len / 2))}))':y=0:shortest=1[sl]`)
+    top = 'sl'
+  }
   overlays.forEach((ov, i) => {
     const enable = ov.from === undefined ? '' : `:enable='between(t,${n(ov.from)},${n(ov.to!)})'`
-    graph.push(`[v${i}][${i + 1}:v]overlay=0:${ov.y}${enable}[v${i + 1}]`)
+    graph.push(`[${top}][${i + 1}:v]overlay=${ov.x ?? 0}:${ov.y}${enable}[v${i + 1}]`)
+    top = `v${i + 1}`
   })
-  const tail = [fadeIn && `fade=t=in:st=0:d=${n(fd)}`, fadeOut && `fade=t=out:st=${n(len - fd)}:d=${n(fd)}`, 'format=yuv420p'].filter(Boolean)
-  graph.push(`[v${overlays.length}]${tail.join(',')}[v]`)
+  const tail = [fadeIn && `fade=t=in:st=0:d=${n(fd)}:color=${into}`, fadeOut && `fade=t=out:st=${n(len - fd)}:d=${n(fd)}:color=${after}`, 'format=yuv420p'].filter(Boolean)
+  graph.push(`[${top}]${tail.join(',')}[v]`)
 
   const a = info.hasAudio
-    ? [`asetpts=PTS-STARTPTS`, `atempo=${doc.speed}`, `volume=${doc.volume}`, 'aresample=44100', 'aformat=channel_layouts=stereo', 'apad',
+    ? [`asetpts=PTS-STARTPTS`, `atempo=${speed}`, `volume=${volume}`, 'aresample=44100', 'aformat=channel_layouts=stereo', 'apad',
        fadeIn && `afade=t=in:st=0:d=${n(fd)}`, fadeOut && `afade=t=out:st=${n(len - fd)}:d=${n(fd)}`].filter(Boolean)
     : ['anull']
   graph.push(`[${info.hasAudio ? 0 : overlays.length + 1}:a]${a.join(',')}[a]`)
@@ -140,7 +159,7 @@ export function speechArgs(parts: { input: string; seg: Segment; hasAudio: boole
     const len = n(segmentLength(p.seg, speed))
     if (p.hasAudio) {
       args.push('-ss', n(p.seg.start), '-t', n(p.seg.end - p.seg.start), '-i', p.input)
-      graph.push(`[${inputs++}:a]asetpts=PTS-STARTPTS,atempo=${speed},aresample=16000,aformat=channel_layouts=mono,apad,atrim=0:${len}[a${i}]`)
+      graph.push(`[${inputs++}:a]asetpts=PTS-STARTPTS,atempo=${speedOf(p.seg, speed)},aresample=16000,aformat=channel_layouts=mono,apad,atrim=0:${len}[a${i}]`)
     } else graph.push(`anullsrc=r=16000:cl=mono,atrim=0:${len}[a${i}]`)
   })
   graph.push(`${parts.map((_, i) => `[a${i}]`).join('')}concat=n=${parts.length}:v=0:a=1[a]`)
@@ -164,4 +183,19 @@ export function toCues(lines: { start: number; end: number; text: string }[], ma
       return { start: Math.round(start * 100) / 100, end: Math.round(at * 100) / 100, text }
     })
   })
+}
+
+export interface AutoStyle { title: string; caption: string; hashtags: string; look?: Look; speed?: number; transition?: Transition; textStyle?: TextStyle; ratio?: Ratio }
+/** Reads the AI's editing choices. Anything outside the allowed values is ignored. */
+export function readStyle(text: string): AutoStyle {
+  let data: any
+  try { data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { throw new Error('the AI reply couldn’t be read') }
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+  const one = <T,>(v: unknown, allowed: readonly T[]) => (allowed.includes(v as T) ? (v as T) : undefined)
+  return {
+    title: str(data?.title, 80), caption: str(data?.caption, 1500), hashtags: str(data?.hashtags, 300),
+    look: one(data?.look, Object.keys(LOOKS) as Look[]), speed: one(data?.speed, [0.75, 1, 1.25, 1.5]),
+    transition: one(data?.transition, ['none', 'black', 'white', 'slide'] as const), textStyle: one(data?.textStyle, ['box', 'outline', 'yellow', 'brand'] as const),
+    ratio: one(data?.ratio, ['9:16', '16:9', '1:1', '4:5'] as const),
+  }
 }

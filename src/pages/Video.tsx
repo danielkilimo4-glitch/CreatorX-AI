@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Scissors, Trash2 } from 'lucide-react'
 import { addFile, createProject, getProject, listFiles, listProjects, readFile, saveVideo, uid, type FileMeta, type Project } from '../lib/db'
-import { emptyDoc, keepRanges, LOOKS, offsetOf, parseSrt, sceneTimes, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Look, type Ratio, type Segment } from '../lib/video/build'
+import { emptyDoc, keepRanges, LOOKS, offsetOf, parseSrt, readStyle, sceneTimes, speedOf, speechArgs, toCues, toSrt, totalLength, type Cue, type EditDoc, type Look, type Ratio, type Segment, type TextStyle, type Corner, type Transition } from '../lib/video/build'
 import { Engine } from '../lib/video/engine'
-import { transcribe } from '../lib/ai'
+import { transcribe, write } from '../lib/ai'
 import { loadSettings } from '../lib/settings'
-import { load, renderVideo } from '../lib/video/render'
+import { load, photoImage, renderVideo } from '../lib/video/render'
+import { Preview, Timeline, useHistory, useThumbs } from '../video-parts'
 import { formatBytes } from '../lib/plans'
 import { download } from '../lib/zip'
 import { Heading, ErrorNote, message } from '../ui'
@@ -28,7 +29,7 @@ export function VideoHome() {
   useEffect(() => { listProjects().then(setProjects).catch(e => setError(message(e))) }, [])
   return (
     <>
-      <Heading title="Video Studio" sub="Trim, join, resize and caption your videos on this device." />
+      <Heading title="Video Studio" sub="Edit videos and photos on this device, with one-tap AI help." />
       <ErrorNote text={error} />
       <button className="btn btn-primary w-full sm:w-auto" onClick={async () => {
         try { location.hash = `/video/${(await createProject(`Video ${new Date().toLocaleDateString('en-KE')}`, 'video')).id}` } catch (e) { setError(message(e)) }
@@ -46,7 +47,12 @@ export default function VideoStudio({ id }: { id: string }) {
   const [files, setFiles] = useState<FileMeta[]>([])
   const [doc, setDoc] = useState<EditDoc>(emptyDoc)
   const [selected, setSelected] = useState(0)
-  const [url, setUrl] = useState('')
+  const [media, setMedia] = useState({ id: '', src: '' })
+  const [logo, setLogo] = useState('')
+  const [playing, setPlaying] = useState(false)
+  const [aiNotes, setAiNotes] = useState('')
+  const [aiConsent, setAiConsent] = useState(false)
+  const [aiDone, setAiDone] = useState('')
   const [time, setTime] = useState(0)
   const [busy, setBusy] = useState<{ text: string; fraction?: number }>()
   const [error, setError] = useState('')
@@ -61,6 +67,9 @@ export default function VideoStudio({ id }: { id: string }) {
   const loaded = useRef(false)
   const latest = useRef(doc); latest.current = doc
 
+  const history = useHistory(doc, d => { setDoc(d); setSelected(i => Math.max(0, Math.min(i, d.segments.length - 1))); setOut(undefined); setNote(''); setPlaying(false) })
+  const thumb = useThumbs(doc.segments, files)
+
   useEffect(() => {
     let live = true
     Promise.all([getProject(id), listFiles(id)]).then(([p, f]) => {
@@ -68,8 +77,10 @@ export default function VideoStudio({ id }: { id: string }) {
       setProject(p ?? null); setFiles(f)
       if (p?.video) {
         const have = new Set(f.map(x => x.id))
-        setDoc({ ...emptyDoc(), ...p.video, segments: p.video.segments.filter(s => have.has(s.fileId)), musicId: have.has(p.video.musicId) ? p.video.musicId : '' })
-      }
+        const opened: EditDoc = { ...emptyDoc(), ...p.video, segments: p.video.segments.filter(s => have.has(s.fileId)), musicId: have.has(p.video.musicId) ? p.video.musicId : '' }
+        if (!have.has(opened.logoId)) opened.logoId = ''
+        history.reset(opened); setDoc(opened)
+      } else { const fresh = emptyDoc(); history.reset(fresh); setDoc(fresh) }
       loaded.current = !!p
     }).catch(e => setError(message(e)))
     return () => { live = false; engine.current?.abort(); stop.current?.abort() }
@@ -83,22 +94,51 @@ export default function VideoStudio({ id }: { id: string }) {
   const seg = doc.segments[selected] as Segment | undefined
   const file = files.find(f => f.id === seg?.fileId)
   useEffect(() => {
-    if (!file) { setUrl(''); return }
+    if (!file) { setMedia({ id: '', src: '' }); return }
     let u = '', live = true
-    readFile(file).then(b => { if (live) setUrl(u = URL.createObjectURL(b)) }).catch(e => setError(message(e)))
+    readFile(file).then(b => { if (live) setMedia({ id: file.id, src: u = URL.createObjectURL(b) }) }).catch(e => setError(message(e)))
     return () => { live = false; if (u) URL.revokeObjectURL(u) }
   }, [file])
-  useEffect(() => { if (player.current && seg) player.current.currentTime = seg.start }, [selected, seg?.start, url])
+  const url = media.id === file?.id ? media.src : ''
+  const logoFile = files.find(f => f.id === doc.logoId)
+  useEffect(() => {
+    if (!logoFile) { setLogo(''); return }
+    let u = '', live = true
+    readFile(logoFile).then(b => { if (live) setLogo(u = URL.createObjectURL(b)) }).catch(() => {})
+    return () => { live = false; if (u) URL.revokeObjectURL(u) }
+  }, [logoFile])
+  useEffect(() => { if (player.current && seg) player.current.currentTime = seg.start; if (seg?.photo) setTime(0) }, [selected, seg?.start, url])
+
+  const advance = () => { if (!playing) return; if (selected + 1 < doc.segments.length) setSelected(selected + 1); else setPlaying(false) }
+  // "Play whole video": play each clip in turn; photos are timed.
+  useEffect(() => {
+    if (!playing || !seg) return
+    if (seg.photo) {
+      const from = performance.now()
+      const tick = setInterval(() => {
+        const t = (performance.now() - from) / 1000
+        setTime(Math.min(seg.end, t))
+        if (t >= seg.end) { clearInterval(tick); advance() }
+      }, 100)
+      return () => clearInterval(tick)
+    }
+    const v = player.current
+    if (!v || !url) return
+    v.currentTime = seg.start; v.playbackRate = speedOf(seg, doc.speed); v.volume = Math.min(1, seg.volume ?? doc.volume)
+    v.play().catch(() => setPlaying(false))
+    const watch = setInterval(() => { setTime(v.currentTime); if (v.currentTime >= seg.end - 0.05) { clearInterval(watch); v.pause(); advance() } }, 100)
+    return () => { clearInterval(watch); v.pause() }
+  }, [playing, selected, url, seg?.id])
   useEffect(() => () => { if (out) URL.revokeObjectURL(out.url) }, [out])
 
-  const patch = (p: Partial<EditDoc>) => { setDoc(d => ({ ...d, ...p })); setOut(undefined); setNote('') }
+  const patch = (p: Partial<EditDoc>) => { setDoc(d => ({ ...d, ...p })); setOut(undefined); setNote(''); setPlaying(false) }
   const setSegments = (segments: Segment[], select = selected) => { patch({ segments }); setSelected(Math.max(0, Math.min(select, segments.length - 1))) }
   const replace = (pieces: Segment[]) => setSegments(doc.segments.flatMap((s, i) => i === selected ? pieces : [s]))
   const videos = useMemo(() => files.filter(f => f.mime.startsWith('video/')), [files])
   const audios = useMemo(() => files.filter(f => f.mime.startsWith('audio/')), [files])
   const total = totalLength(doc)
   /** Position of the preview playhead on the finished video's timeline. */
-  const playhead = seg ? offsetOf(doc, selected) + Math.max(0, Math.min(time, seg.end) - seg.start) / doc.speed : 0
+  const playhead = seg ? offsetOf(doc, selected) + Math.max(0, Math.min(time, seg.end) - (seg.photo ? 0 : seg.start)) / speedOf(seg, doc.speed) : 0
 
   async function getEngine() {
     if (engine.current && !engine.current.dead) return engine.current
@@ -114,6 +154,11 @@ export default function VideoStudio({ id }: { id: string }) {
   }
 
   async function addVideo(meta: FileMeta) {
+    if (meta.mime.startsWith('image/')) {
+      await photoImage(await readFile(meta), 64) // fails now, not at export, if the phone can't read it
+      setDoc(d => ({ ...d, segments: [...d.segments, { id: uid(), fileId: meta.id, start: 0, end: 3, photo: true }] }))
+      return setOut(undefined)
+    }
     let duration = await probeDuration(await readFile(meta))
     if (!duration) {
       const e = await getEngine()
@@ -131,9 +176,9 @@ export default function VideoStudio({ id }: { id: string }) {
       try {
         const meta = await addFile(id, f)
         setFiles(await listFiles(id))
-        if (video && meta.mime.startsWith('video/')) await addVideo(meta)
+        if (video && /^(video|image)\//.test(meta.mime)) await addVideo(meta)
         else if (!video && meta.mime.startsWith('audio/')) patch({ musicId: meta.id, musicRights: false })
-        else problems.push(`${f.name}: not ${video ? 'a video' : 'an audio'} file.`)
+        else problems.push(`${f.name}: not ${video ? 'a video or photo' : 'an audio file'}.`)
       } catch (e) { problems.push(message(e)) }
     }
     if (problems.length) throw new Error(problems.join('\n'))
@@ -193,6 +238,7 @@ export default function VideoStudio({ id }: { id: string }) {
     let data: BlobPart
     try {
       for (const s of doc.segments) if (!sources.has(s.fileId)) {
+        if (s.photo) { sources.set(s.fileId, false); continue }
         const meta = files.find(f => f.id === s.fileId)!
         setBusy({ text: `Reading ${meta.name}…` })
         made.push(`in-${s.fileId}`)
@@ -210,6 +256,77 @@ export default function VideoStudio({ id }: { id: string }) {
     // One undo step is simply deleting; typed subtitles are kept.
     patch({ subtitles: [...latest.current.subtitles, ...cues.map(c => ({ ...c, id: uid() }))] })
     setSubNote(`Added ${cues.length} subtitle(s). Read them through and fix any mistakes.`)
+  })
+
+  /** Cut pauses, subtitle, then let the AI pick the title and style. Applied as one step so Undo reverses it. */
+  const autoEdit = () => job(async () => {
+    setAiDone(''); setPlaying(false)
+    const abort = new AbortController(); stop.current = abort
+    let next: EditDoc = structuredClone(latest.current)
+    const done: string[] = []
+    const apply = () => { setDoc(next); setSelected(0); setOut(undefined) }
+    try {
+      const e = await getEngine()
+      const audible = new Map<string, boolean>(), made: string[] = []
+      let speechData: BlobPart | undefined
+      try {
+        const segments: Segment[] = []
+        let cut = 0
+        for (const s of next.segments) {
+          if (s.photo) { audible.set(s.fileId, false); segments.push(s); continue }
+          const input = `in-${s.fileId}`
+          if (!audible.has(s.fileId)) {
+            const meta = files.find(f => f.id === s.fileId)!
+            setBusy({ text: `Reading ${meta.name}…` })
+            made.push(input)
+            audible.set(s.fileId, (await load(e, meta, input)).hasAudio)
+          }
+          if (!audible.get(s.fileId)) { segments.push(s); continue }
+          setBusy({ text: 'Cutting long pauses…' })
+          const { code, log } = await e.exec(['-ss', String(s.start), '-t', String(s.end - s.start), '-i', input, '-vn', '-af', 'silencedetect=noise=-30dB:d=0.6', '-f', 'null', '-'])
+          const ranges = code === 0 ? keepRanges(log, s.start, s.end) : []
+          const kept = ranges.reduce((t, [a, b]) => t + b - a, 0)
+          if (!ranges.length || kept > s.end - s.start - 0.3) { segments.push(s); continue }
+          cut += s.end - s.start - kept
+          segments.push(...ranges.map(([a, b], i) => ({ ...s, id: i ? uid() : s.id, start: Math.round(a * 100) / 100, end: Math.round(b * 100) / 100, transition: i ? undefined : s.transition })))
+        }
+        next = { ...next, segments, subtitles: [] }
+        done.push(cut > 0 ? `cut ${cut.toFixed(1)}s of pauses` : 'found no long pauses')
+        if ([...audible.values()].some(Boolean)) {
+          setBusy({ text: 'Preparing the sound…' })
+          made.push('speech.mp3')
+          await e.make(speechArgs(next.segments.map(s => ({ input: `in-${s.fileId}`, seg: s, hasAudio: audible.get(s.fileId)! })), next.speed, 'speech.mp3'), 'speech.mp3')
+          speechData = await e.read('speech.mp3')
+        }
+      } finally { if (!e.dead) for (const name of made) await e.remove(name) }
+      let spoken = ''
+      if (speechData) {
+        setBusy({ text: 'Writing subtitles… the free server can take a minute to wake up.' })
+        const cues = toCues(await transcribe(new Blob([speechData], { type: 'audio/mpeg' }), speech, abort.signal))
+        spoken = cues.map(c => c.text).join(' ')
+        next = { ...next, subtitles: cues.map(c => ({ ...c, id: uid() })) }
+        done.push(cues.length ? `added ${cues.length} subtitle(s)` : 'heard no speech')
+      }
+      setBusy({ text: 'Choosing the title and style…' })
+      const style = readStyle(await write({ kind: 'video', topic: project!.name, audience: aiNotes, text: spoken, language: speech === 'sw' ? 'Kiswahili' : 'English' }))
+      // A new speed moves every subtitle; clips with their own speed keep the old one so times stay right.
+      const speed = style.speed && !next.segments.some(s => s.speed) ? style.speed : next.speed
+      const k = next.speed / speed
+      next = {
+        ...next, speed, subtitles: next.subtitles.map(c => ({ ...c, start: Math.round(c.start * k * 100) / 100, end: Math.round(c.end * k * 100) / 100 })),
+        title: style.title || next.title, look: style.look ?? next.look, textStyle: style.textStyle ?? next.textStyle, ratio: style.ratio ?? next.ratio,
+        segments: style.transition ? next.segments.map((s, i) => (i ? { ...s, transition: style.transition } : s)) : next.segments,
+        post: [style.caption, style.hashtags].filter(Boolean).join('\n\n') || next.post,
+      }
+      if (abort.signal.aborted) throw new Error('Cancelled.')
+      apply()
+      setAiDone(`Done: ${[...done, 'set the title and style'].join(', ')}. Watch it, fix any wrong words, then export. Undo reverses it.`)
+    } catch (err) {
+      if (abort.signal.aborted || message(err) === 'Cancelled.') throw new Error('Cancelled.')
+      if (!done.length) throw err
+      apply()
+      throw new Error(`The AI edit stopped early: ${message(err)} It had already ${done.join(' and ')}. Tap Undo to reverse that.`)
+    }
   })
 
   const exportVideo = () => job(async () => {
@@ -232,10 +349,14 @@ export default function VideoStudio({ id }: { id: string }) {
       <Heading title={project.name} sub={`${doc.segments.length} clip(s) · ${clock(total)}`} />
 
       <fieldset disabled={!!busy} className="min-w-0 space-y-4">
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn" disabled={!history.canUndo} onClick={history.undo}>Undo</button>
+          <button type="button" className="btn" disabled={!history.canRedo} onClick={history.redo}>Redo</button>
+        </div>
         <section className="card">
           <h2 className="mb-2 font-semibold">1. Clips</h2>
-          <label className="btn btn-primary w-full">Upload videos
-            <input type="file" accept="video/*" multiple className="sr-only" aria-label="Upload videos"
+          <label className="btn btn-primary w-full">Upload videos or photos
+            <input type="file" accept="video/*,image/*" multiple className="sr-only" aria-label="Upload videos or photos"
               onChange={e => { const l = Array.from(e.target.files ?? []); e.target.value = ''; if (l.length) void importFiles(l, true) }} />
           </label>
           {!!videos.length && <select className="field mt-2" aria-label="Add from project" value=""
@@ -248,9 +369,10 @@ export default function VideoStudio({ id }: { id: string }) {
               const name = files.find(f => f.id === s.fileId)?.name
               const move = (to: number) => { const a = [...doc.segments]; [a[i], a[to]] = [a[to], a[i]]; setSegments(a, to) }
               return <li key={s.id} className={`flex items-center gap-2 rounded-xl border p-2 ${i === selected ? 'border-violet-500 bg-violet-500/10' : 'border-white/10'}`}>
+                {thumb(s) && <img src={thumb(s)!.src} alt="" className="size-11 shrink-0 rounded-lg object-cover" />}
                 <button type="button" className="min-h-11 min-w-0 flex-1 cursor-pointer text-left" onClick={() => setSelected(i)} aria-pressed={i === selected}>
                   <div className="truncate text-sm">{i + 1}. {name}</div>
-                  <div className="text-xs text-slate-400">{clock(s.start)} – {clock(s.end)}</div>
+                  <div className="text-xs text-slate-400">{s.photo ? `Photo, ${s.end}s` : `${clock(s.start)} – ${clock(s.end)}`}</div>
                 </button>
                 <button type="button" className="btn !px-3" aria-label={`Move clip ${i + 1} up`} disabled={i === 0} onClick={() => move(i - 1)}><ArrowUp size={16} /></button>
                 <button type="button" className="btn !px-3" aria-label={`Move clip ${i + 1} down`} disabled={i === doc.segments.length - 1} onClick={() => move(i + 1)}><ArrowDown size={16} /></button>
@@ -260,27 +382,52 @@ export default function VideoStudio({ id }: { id: string }) {
           </ol>
         </section>
 
+        {!!doc.segments.length && <section className="card space-y-3 border-violet-500/60 text-sm">
+          <h2 className="text-base font-semibold">✨ One-tap AI edit</h2>
+          <p className="text-slate-400">Cuts long pauses, adds subtitles, picks a title, look and transitions, and writes your post caption. It works from the sound and your notes; it can’t see the picture.</p>
+          <label className="block">What should it feel like? (optional)<input className="field mt-1" maxLength={400} placeholder="e.g. exciting ad for my bracelets" value={aiNotes} onChange={e => setAiNotes(e.target.value)} /></label>
+          <label className="block">Spoken language<select className="field mt-1" aria-label="AI edit language" value={speech} onChange={e => setSpeech(e.target.value)}><option value="en">English</option><option value="sw">Kiswahili</option></select></label>
+          <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-violet-500" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} />Send the sound and my notes to the AI server</label>
+          <button type="button" className="btn btn-primary w-full" disabled={!aiConsent || doc.segments.some(s => s.end - s.start < 0.1)} onClick={autoEdit}>Edit it for me</button>
+          {aiDone && <p role="status" className="text-emerald-300">{aiDone}</p>}
+          {doc.post && <div className="rounded-xl border border-white/10 p-3">
+            <label className="block">Post caption<textarea className="field mt-1" rows={5} value={doc.post} onChange={e => patch({ post: e.target.value })} /></label>
+            <button type="button" className="btn mt-2 w-full" onClick={() => navigator.clipboard.writeText(doc.post).then(() => setAiDone('Caption copied.')).catch(() => setAiDone('Copying was blocked. Select the text and copy it.'))}>Copy caption</button>
+          </div>}
+        </section>}
+
         {seg && <section className="card">
-          <h2 className="mb-2 font-semibold">2. Trim and split clip {selected + 1}</h2>
-          {url && <video ref={player} src={url} controls playsInline className="max-h-[50dvh] w-full rounded-xl bg-black" style={{ filter: LOOKS[doc.look]?.css, transform: doc.mirror ? 'scaleX(-1)' : undefined }}
-            onTimeUpdate={e => setTime(e.currentTarget.currentTime)} onSeeked={e => setTime(e.currentTarget.currentTime)}
-            onLoadedMetadata={e => { e.currentTarget.currentTime = seg.start }} />}
-          <p className="mt-2 text-sm text-slate-400">Playhead {clock(time)}</p>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {(['start', 'end'] as const).map(k => <div key={k}>
-              <label className="text-sm capitalize">{k} (seconds)
-                <input className="field mt-1" type="number" step="0.1" min="0" value={seg[k]} aria-label={`Clip ${k}`}
-                  onChange={e => replace([{ ...seg, [k]: number(e.target.value) }])} /></label>
-              <button type="button" className="btn mt-1 w-full" onClick={() => replace([{ ...seg, [k]: Math.round(time * 100) / 100 }])}>Use playhead</button>
-            </div>)}
-          </div>
-          {seg.end <= seg.start && <ErrorNote text="End must be after start." />}
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button type="button" className="btn" onClick={split}><Scissors size={16} />Split here</button>
-            <button type="button" className="btn" onClick={extractAudio}>Extract audio</button>
-            <button type="button" className="btn" onClick={() => analyse('silence')}>Cut silences</button>
-            <button type="button" className="btn" onClick={() => analyse('scenes')}>Detect scenes</button>
-          </div>
+          <h2 className="mb-2 font-semibold">2. Preview and edit clip {selected + 1}</h2>
+          {url && <Preview doc={doc} seg={seg} src={url} logo={logo} first={thumb(doc.segments[0])} playhead={playhead} player={player} onTime={setTime} onEnd={advance} />}
+          <Timeline doc={doc} selected={selected} thumb={thumb} onSelect={i => { setPlaying(false); setSelected(i) }} />
+          <button type="button" className="btn mt-2 w-full" onClick={() => { if (!playing) { setSelected(0); setTime(0) } setPlaying(!playing) }}>{playing ? 'Stop' : 'Play whole video'}</button>
+          <p className="mt-1 text-xs text-slate-500">The preview skips transitions and background audio. The export includes them.</p>
+          {seg.photo ? <label className="mt-2 block text-sm">Show for (seconds)
+            <input className="field mt-1" type="number" min="0.5" max="30" step="0.5" value={seg.end} onChange={e => replace([{ ...seg, end: Math.min(30, number(e.target.value)) }])} /></label> : <>
+            <p className="mt-2 text-sm text-slate-400">Playhead {clock(time)}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {(['start', 'end'] as const).map(k => <div key={k}>
+                <label className="text-sm capitalize">{k} (seconds)
+                  <input className="field mt-1" type="number" step="0.1" min="0" value={seg[k]} aria-label={`Clip ${k}`}
+                    onChange={e => replace([{ ...seg, [k]: number(e.target.value) }])} /></label>
+                <button type="button" className="btn mt-1 w-full" onClick={() => replace([{ ...seg, [k]: Math.round(time * 100) / 100 }])}>Use playhead</button>
+              </div>)}
+            </div>
+            {seg.end <= seg.start && <ErrorNote text="End must be after start." />}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button type="button" className="btn" onClick={split}><Scissors size={16} />Split here</button>
+              <button type="button" className="btn" onClick={extractAudio}>Extract audio</button>
+              <button type="button" className="btn" onClick={() => analyse('silence')}>Cut silences</button>
+              <button type="button" className="btn" onClick={() => analyse('scenes')}>Detect scenes</button>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+              <label>This clip’s speed<select className="field mt-1" value={seg.speed ?? ''} onChange={e => replace([{ ...seg, speed: Number(e.target.value) || undefined }])}><option value="">Same as video</option>{[0.5, 0.75, 1, 1.25, 1.5, 2].map(v => <option key={v} value={v}>{v}×</option>)}</select></label>
+              <label>This clip’s volume<select className="field mt-1" value={seg.volume ?? ''} onChange={e => replace([{ ...seg, volume: e.target.value === '' ? undefined : Number(e.target.value) }])}><option value="">Same as video</option><option value={0}>Mute</option><option value={0.5}>50%</option><option value={1}>100%</option><option value={1.5}>150%</option><option value={2}>200%</option></select></label>
+            </div>
+          </>}
+          {selected > 0 && <label className="mt-2 block text-sm">Transition into this clip<select className="field mt-1" value={seg.transition ?? ''} onChange={e => replace([{ ...seg, transition: (e.target.value || undefined) as Transition | undefined }])}>
+            <option value="">{doc.fade ? 'Same as video (fade black)' : 'None'}</option>{doc.fade && <option value="none">None</option>}<option value="black">Fade through black</option><option value="white">Fade through white</option><option value="slide">Slide in</option></select></label>}
+          <button type="button" className="btn mt-2 w-full" onClick={() => setSegments(doc.segments.flatMap((s, i) => (i === selected ? [s, { ...s, id: uid() }] : [s])), selected + 1)}>Duplicate clip</button>
         </section>}
 
         <section className="card grid grid-cols-2 gap-3 text-sm">
@@ -291,7 +438,7 @@ export default function VideoStudio({ id }: { id: string }) {
           {doc.fit === 'fill' && (['focusX', 'focusY'] as const).map(k => <label key={k}>{k === 'focusX' ? 'Crop: left ↔ right' : 'Crop: top ↔ bottom'}
             <input type="range" min="0" max="1" step="0.05" className="w-full accent-violet-500" value={doc[k]} onChange={e => patch({ [k]: Number(e.target.value) })} /></label>)}
           <label>Quality<select className="field mt-1" value={doc.quality} onChange={e => patch({ quality: Number(e.target.value) as EditDoc['quality'] })}><option value={480}>480p (fastest)</option><option value={720}>720p</option><option value={1080}>1080p (needs a strong phone)</option></select></label>
-          <label>Speed<select className="field mt-1" value={doc.speed} onChange={e => patch({ speed: Number(e.target.value) })}>{[0.5, 0.75, 1, 1.25, 1.5, 2].map(v => <option key={v} value={v}>{v}×</option>)}</select></label>
+          <label>Speed<select className="field mt-1" aria-label="Speed" value={doc.speed} onChange={e => patch({ speed: Number(e.target.value) })}>{[0.5, 0.75, 1, 1.25, 1.5, 2].map(v => <option key={v} value={v}>{v}×</option>)}</select></label>
           <label>Look<select className="field mt-1" aria-label="Look" value={doc.look} onChange={e => patch({ look: e.target.value as Look })}>{Object.entries(LOOKS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
           <label>Subtitle size<select className="field mt-1" aria-label="Subtitle size" value={doc.subSize} onChange={e => patch({ subSize: Number(e.target.value) })}><option value={0.045}>Small</option><option value={0.055}>Medium</option><option value={0.072}>Large</option></select></label>
           <label className="col-span-2 flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-violet-500" checked={doc.mirror} onChange={e => patch({ mirror: e.target.checked })} />Mirror the picture</label>
@@ -301,6 +448,18 @@ export default function VideoStudio({ id }: { id: string }) {
         <section className="card space-y-3 text-sm">
           <h2 className="text-base font-semibold">4. Text and subtitles</h2>
           <label className="block">Title text (whole video)<input className="field mt-1" maxLength={120} value={doc.title} onChange={e => patch({ title: e.target.value })} /></label>
+          <label className="block">Text style<select className="field mt-1" value={doc.textStyle} onChange={e => patch({ textStyle: e.target.value as TextStyle })}><option value="box">White on dark box</option><option value="outline">White with outline</option><option value="yellow">Yellow with outline</option><option value="brand">White on purple box</option></select></label>
+          <label className="btn w-full">{doc.logoId ? 'Change logo' : 'Add your logo'}<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" aria-label="Upload logo"
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void job(async () => {
+              const meta = await addFile(id, f); setFiles(await listFiles(id))
+              if (!meta.mime.startsWith('image/')) throw new Error(`${meta.name}: not a picture.`)
+              patch({ logoId: meta.id })
+            }) }} /></label>
+          {doc.logoId && <>
+            <label className="block">Logo corner<select className="field mt-1" value={doc.logoPos} onChange={e => patch({ logoPos: e.target.value as Corner })}><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select></label>
+            <label className="block">Logo size<input type="range" min="0.08" max="0.5" step="0.02" className="w-full accent-violet-500" value={doc.logoSize} onChange={e => patch({ logoSize: Number(e.target.value) })} /></label>
+            <button type="button" className="btn btn-danger w-full" onClick={() => patch({ logoId: '' })}>Remove logo</button>
+          </>}
           <label className="block">Title position<select className="field mt-1" value={doc.titlePos} onChange={e => patch({ titlePos: e.target.value as EditDoc['titlePos'] })}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
           {doc.subtitles.map((c, i) => <div key={c.id} className="rounded-xl border border-white/10 p-2">
             <textarea className="field" rows={2} aria-label={`Subtitle ${i + 1} text`} placeholder="Subtitle text" value={c.text} onChange={e => cue(c.id, { text: e.target.value })} />
