@@ -23,6 +23,7 @@ const SECTIONS: [string, string[]][] = [
     'Write with AI: your topic, platform, audience, tone and the text in the box.',
     'Marketing and Social: the campaign details or post idea you ask the AI to work on.',
     'AI voiceover: the script you enter.',
+    'Customer replies: the customer message and business facts you enter.',
     'AI pictures (when switched on): your description, sent to Cloudflare.',
     'Auto subtitles and one-tap AI edit: the sound of your clips and any notes you type, only after you tick the consent box.',
     'This goes through our server (hosted by Render in Germany) to an AI provider (Groq by default), which may process it outside Kenya. Do not send other people’s private information, passwords or ID numbers.',

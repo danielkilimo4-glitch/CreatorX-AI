@@ -60,3 +60,13 @@ export async function speak(parts: string[], voice: string, progress: (done: num
   }
   return new Blob([joinWav(wavs)], { type: 'audio/wav' })
 }
+
+/** Three ready replies to a customer. Anything unexpected is dropped. */
+export async function writeReplies(text: string, audience: string, language: string): Promise<string[]> {
+  const { text: out } = await post<{ text: string }>('/write', { kind: 'reply', text, audience, language })
+  let replies: unknown
+  try { replies = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)).replies } catch { /* handled below */ }
+  const list = (Array.isArray(replies) ? replies : []).filter((r): r is string => typeof r === 'string' && !!r.trim()).slice(0, 3)
+  if (!list.length) throw new Error('The AI reply couldn’t be read. Tap the button to try again.')
+  return list
+}

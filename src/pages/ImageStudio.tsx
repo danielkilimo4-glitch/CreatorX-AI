@@ -5,6 +5,9 @@ import { ErrorNote, message } from '../ui'
 import { autoLevels, sharpen } from '../lib/enhance'
 import { imageReady, picture } from '../lib/ai'
 import { loadBrand, logoBlob } from '../lib/brand'
+import { zipSync } from 'fflate'
+import { download } from '../lib/zip'
+import ProGate from '../ProGate'
 
 const SIZES = { Original: [0, 0], 'Square post 1:1': [1080, 1080], 'Portrait 4:5': [1080, 1350], 'Story or poster 9:16': [1080, 1920], 'YouTube thumbnail': [1280, 720] } as const
 interface Design { imageId: string; size: keyof typeof SIZES; fit: 'fill' | 'fit'; x: number; y: number; rotate: number; brightness: number; contrast: number; saturate: number; gray: boolean; sharp?: boolean; warm?: number; bg: string; headline: string; subline: string; color: string; textSize: number; textY: number; footer?: string; logo?: boolean }
@@ -93,6 +96,20 @@ function Editor({ project, files, refresh }: StudioProps) {
     ctx.drawImage(img, 0, 0, small.width, small.height)
     set({ ...autoLevels(ctx.getImageData(0, 0, small.width, small.height).data), saturate: 110, sharp: true })
   }
+  async function allSizes() {
+    try {
+      setError('')
+      const files: Record<string, Uint8Array> = {}
+      for (const size of Object.keys(SIZES).filter(s => s !== 'Original') as Design['size'][]) {
+        const c = document.createElement('canvas')
+        draw(c, { ...d, size }, img, logo)
+        const b = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'))
+        if (!b) throw new Error('This phone couldn’t make one of the sizes.')
+        files[`${fileStem(size.replace(':', 'x'))}.png`] = new Uint8Array(await b.arrayBuffer())
+      }
+      download(new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${fileStem(d.headline || project.name)}-all-sizes.zip`)
+    } catch (e) { setError(message(e)) }
+  }
   const look = (p: Partial<Design>) => set({ brightness: 100, contrast: 100, saturate: 100, warm: 0, gray: false, sharp: false, ...p })
   async function generate() {
     setMaking(true); setError('')
@@ -157,6 +174,7 @@ function Editor({ project, files, refresh }: StudioProps) {
         </div>
         <ErrorNote text={error || saveError} />
         {out && <Output {...out} project={project} refresh={refresh} />}
+        <div className="mt-3"><ProGate name="All sizes in one tap"><button type="button" className="btn w-full" onClick={() => void allSizes()}>Download every size (ZIP)</button></ProGate></div>
         <p className="mt-2 text-xs text-slate-500">Background removal isn’t available yet.</p>
       </section>
     </div>

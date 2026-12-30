@@ -290,7 +290,34 @@ Download the PDF|Pakua PDF
 Download the picture|Pakua picha
 M-Pesa phone number|Namba ya simu ya M-Pesa
 Pay KES 150 with M-Pesa|Lipa KES 150 kwa M-Pesa
-KES 150 for 30 days.|KES 150 kwa siku 30.`
+KES 150 for 30 days.|KES 150 kwa siku 30.
+Sales|Mauzo
+Customer Replies|Majibu kwa Wateja
+QR & Links|QR na Viungo
+QR & WhatsApp Links|QR na Viungo vya WhatsApp
+Paid, unpaid, reminders and receipts.|Zilizolipwa, zisizolipwa, vikumbusho na risiti.
+Answer customers faster.|Jibu wateja haraka.
+WhatsApp order links and QR codes.|Viungo vya oda vya WhatsApp na misimbo ya QR.
+Who has paid you, and who still owes.|Nani amekulipa, na nani bado anadaiwa.
+Still owed|Bado unadai
+Paid this month|Zilizolipwa mwezi huu
+All invoices|Ankara zote
+Unpaid only|Ambazo hazijalipwa
+Paid|Imelipwa
+Unpaid|Haijalipwa
+Mark as paid|Weka kuwa imelipwa
+Mark as unpaid|Weka kuwa haijalipwa
+Send reminder on WhatsApp|Tuma kikumbusho kwa WhatsApp
+Download receipt|Pakua risiti
+Export to Excel (CSV)|Toa kwa Excel (CSV)
+Make an invoice|Tengeneza ankara
+Customer’s message|Ujumbe wa mteja
+Write replies|Andika majibu
+Writing…|Inaandika…
+WhatsApp order link|Kiungo cha oda cha WhatsApp
+QR code|Msimbo wa QR
+Download QR code|Pakua msimbo wa QR
+Download every size (ZIP)|Pakua ukubwa wote (ZIP)`
 
 const SW = new Map(PAIRS.split('\n').map(l => l.split('|') as [string, string]))
 export const translate = (text: string) => {

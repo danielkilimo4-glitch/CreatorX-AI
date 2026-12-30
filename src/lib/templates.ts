@@ -11,6 +11,7 @@ export const POSTERS: PosterTemplate[] = [
   { id: 'menu', name: 'Price list', size: 'Portrait 4:5', headline: 'PRICE LIST', subline: '[Item] KES [price]   [Item] KES [price]   [Item] KES [price]', bg: '#1f2937', textSize: 9, textY: 0.5 },
   { id: 'event', name: 'Event invite', size: 'Story or poster 9:16', headline: 'YOU’RE INVITED', subline: '[Event] on [date] at [place]', bg: '#4c1d95', textSize: 10, textY: 0.5 },
   { id: 'review', name: 'Customer review', size: 'Square post 1:1', headline: '“[Their words]”', subline: '[Customer name], shared with permission', bg: '#1e3a8a', textSize: 8, textY: 0.5 },
+  { id: 'till', name: 'Lipa na M-Pesa', size: 'Portrait 4:5', headline: 'LIPA NA M-PESA', subline: 'Buy Goods · Till Number [your till]', bg: '#166534', textSize: 10, textY: 0.45 },
   { id: 'hiring', name: 'We are hiring', size: 'Square post 1:1', headline: 'WE’RE HIRING', subline: '[Role] in [town]. Apply by [date]', bg: '#854d0e', textSize: 11, textY: 0.5 },
 ]
 

@@ -22,6 +22,9 @@ const Account = lazy(() => import('./pages/Account'))
 const SharePage = lazy(() => import('./pages/Share'))
 const Links = lazy(() => import('./pages/Share').then(m => ({ default: m.Links })))
 const Pro = lazy(() => import('./pages/Pro'))
+const Sales = lazy(() => import('./pages/Sales'))
+const Tools = lazy(() => import('./pages/Tools'))
+const Replies = lazy(() => import('./pages/Replies'))
 const Templates = lazy(() => import('./pages/Templates'))
 const BrandKit = lazy(() => import('./pages/Templates').then(m => ({ default: m.BrandKit })))
 import LibraryPage from './pages/Library'
@@ -108,6 +111,9 @@ export default function App() {
     : path === '/brand' ? <BrandKit />
     : path === '/links' ? <Links />
     : path === '/pro' ? <Pro />
+    : path === '/sales' ? <Sales />
+    : path === '/tools' ? <Tools />
+    : path === '/replies' ? <Replies />
     : path === '/library' ? <LibraryPage />
     : path === '/account' ? <Account />
     : path === '/privacy' ? <Privacy />

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { maybeSignedIn } from '../lib/cloud'
+import { forgetAccess } from '../lib/plan'
 import { checkPayment, payStatus, startPayment, type PayStatus } from '../lib/pay'
 import { Heading, ErrorNote, when, message } from '../ui'
 
@@ -27,7 +28,7 @@ export default function Pro() {
         await new Promise(r => setTimeout(r, 12_000))
         // A single failed check is not a failed payment, so keep asking.
         const r = await checkPayment(checkout).catch(() => undefined)
-        if (r?.state === 'paid') { setDone('Payment received. You’re on Pro.'); await load(); return }
+        if (r?.state === 'paid') { forgetAccess(); setDone('Payment received. You’re on Pro.'); await load(); return }
         if (r?.state === 'failed') throw new Error(`${r.reason || 'The payment didn’t go through.'} You can try again.`)
       }
       setError('We haven’t received a confirmation yet. If M-Pesa took your money, don’t pay again: reopen this page in a few minutes, or contact us.')
@@ -39,12 +40,16 @@ export default function Pro() {
       <Heading title="CreatorX Pro" sub="KES 150 for 30 days." />
       <section className="card mb-4 text-sm">
         <ul className="list-disc space-y-1 pl-5">
-          <li>Keep up to 100 client approval links (free: 5)</li>
+          <li>Keep up to 100 client approval links</li>
+          <li>Receipts and sales export</li>
+          <li>Every poster size in one tap</li>
+          <li>AI replies to customer messages</li>
           <li>More AI requests each day</li>
           <li>Part of the daily AI allowance held for Pro members</li>
         </ul>
         <p className="mt-3 text-xs text-slate-400">AI still depends on a shared daily allowance. No automatic renewal: you pay only when you choose to.</p>
       </section>
+      {info?.mode !== 'live' && <p className="card mb-4 text-sm text-emerald-300">Launch offer: Pro features are free for everyone until payments open.</p>}
       {!signedIn && <p className="card text-sm">To get Pro, <a className="underline" href="#/account">sign in or create a free account</a> first.</p>}
       {signedIn && !info && !error && <p role="status">Loading… the free server can take up to a minute to wake up.</p>}
       {info && info.paidUntil > 0 && <p className="card mb-4 text-sm text-emerald-300">You’re on Pro until {when(info.paidUntil)}.</p>}

@@ -6,7 +6,7 @@ import { matchTools } from './intent'
 import { MODULES } from './modules'
 import type { ToolCall } from './ai'
 
-const PAGES = ['dashboard', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'documents', 'projects', 'library', 'settings', 'templates', 'brand', 'links', 'pro']
+const PAGES = ['dashboard', 'video', 'image', 'audio', 'writing', 'social', 'marketing', 'documents', 'projects', 'library', 'settings', 'templates', 'brand', 'links', 'pro', 'sales', 'tools', 'replies']
 const TYPES: ProjectType[] = ['video', 'image', 'audio', 'writing', 'social', 'marketing', 'general']
 
 export interface Action { call: ToolCall; title: string; detail: string; needsApproval: boolean; run: () => Promise<{ result: string; link?: string }> }
